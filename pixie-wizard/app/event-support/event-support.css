@@ -1,0 +1,36 @@
+.event-support {
+  max-width: 70rem;
+  margin: auto;
+  padding: 3rem 1.25rem 6rem;
+  color: var(--ink, #eee9df);
+}
+.event-support header { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.event-support h1 { font-size: clamp(2rem, 5vw, 3.7rem); font-weight: 700; line-height: 1.1; margin: .35rem 0 1rem; }
+.event-support h2 { font-size: 1.38rem; font-weight: 700; margin: 0 0 .75rem; }
+.event-support h3 { font-size: 1.05rem; font-weight: 650; }
+.event-support p { margin: .4rem 0; }
+.event-support section { border: 1px solid #3b3c48; padding: 1.2rem; border-radius: .75rem; margin: 1rem 0; }
+.event-support .event-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); align-items: start; }
+.event-support form { display: grid; gap: .55rem; margin-top: .65rem; }
+.event-support label { display: grid; gap: .25rem; }
+.event-support label:has([type=checkbox]) { display: flex; align-items: center; }
+.event-support input:not([type=checkbox]):not([type=hidden]), .event-support textarea, .event-support select {
+  color: inherit; background: transparent; border: 1px solid #626273; padding: .48rem; border-radius: .25rem; width: 100%;
+}
+.event-support option { background: #191a22; color: #f7f1e6; }
+.event-support button { justify-self: start; border: 1px solid #70cba3; color: inherit; border-radius: .25rem; padding: .4rem .75rem; cursor: pointer; }
+.event-support button:disabled { opacity: .6; }
+.event-support a { text-decoration: underline; }
+.event-support pre, .event-support blockquote { white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid #70cba3; padding: .4rem 0 .4rem .75rem; }
+.event-support details { margin: .7rem 0; }
+.event-support summary { cursor: pointer; }
+.event-support code { overflow-wrap: anywhere; }
+.event-support [role=alert] { color: #ff8d86; }
+.event-support { --q-ink: #eee9df; --q-muted: #aeb8c8; --q-paper: #131823; --q-panel: #171e2a; --q-line: #3b475a; }
+.event-support .q-surface { min-width: 0; }
+.event-support .q-surface > header { align-items: center; flex-wrap: wrap; }
+.event-support :focus-visible { outline: 2px solid #83e8be; outline-offset: 3px; }
+.event-support footer { margin-top: 2rem; font-size: .9rem; }
+@media (prefers-reduced-motion: reduce) {
+  .event-support *, .event-support *::before, .event-support *::after { animation: none !important; transition: none !important; }
+}

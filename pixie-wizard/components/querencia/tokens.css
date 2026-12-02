@@ -1,0 +1,116 @@
+/* Semantic defaults from Parallax main, with explicit normalization of near duplicates.
+   Tokens are scoped to an individual root or inherited from :root. */
+:root, .q-theme {
+  --q-color-scheme: dark;
+  color-scheme: var(--q-color-scheme);
+  --color-surface-canvas: #09090b;
+  --color-surface-section: #18181e;
+  --color-surface-card: #212129;
+  --color-surface-popover: #2a2a34;
+  --color-border-default: rgb(255 255 255 / .09);
+  --color-border-strong: rgb(255 255 255 / .18);
+  --color-border-control: #96969f;
+  --color-text-primary: #f4f4f5;
+  --color-text-secondary: #b0b0ba;
+  --color-text-tertiary: #96969f;
+  --color-action-primary: #f4f4f5;
+  --color-action-on-primary: #09090b;
+  --color-action-hover: #fff;
+  --color-brand-primary: #3ecbf5;
+  --color-brand-secondary: #ff4f9f;
+  --color-data-tertiary: #ffc857;
+  --color-status-success: #6ee7c8;
+  --color-status-warning: #ffc857;
+  --color-status-error: #ffadbd;
+  --color-status-info: #3ecbf5;
+  --color-focus: #f4f4f5;
+  --color-control-fill: rgb(255 255 255 / .06);
+  --color-control-hover: rgb(255 255 255 / .10);
+  --color-control-selected: rgb(255 255 255 / .14);
+  --font-family-sans: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  --font-family-mono: "Geist Mono", ui-monospace, monospace;
+  --font-family-display: var(--font-family-sans);
+  --font-size-display: clamp(32px, 4.8vw, 52px);
+  --font-size-h1: 32px;
+  --font-size-h2: 24px;
+  --font-size-h3: 20px;
+  --font-size-h4: 16px;
+  --font-size-body-lg: 18px;
+  --font-size-body-md: 14px;
+  --font-size-caption: 12px;
+  --font-size-label: 12px;
+  --font-weight-regular: 450;
+  --font-weight-medium: 550;
+  --font-weight-semibold: 650;
+  --font-weight-bold: 700;
+  --line-height-heading: 1.15;
+  --line-height-body: 1.55;
+  --line-height-label: 1.4;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --container-content: 672px;
+  --container-page: 1280px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-full: 999px;
+  --elevation-none: none;
+  --elevation-raised: 0 0 0 1px var(--color-border-default), 0 1px 2px rgb(0 0 0 / .4);
+  --elevation-floating: inset 0 .5px 0 rgb(255 255 255 / .14), 0 0 0 1px var(--color-border-default), 0 4px 12px rgb(0 0 0 / .35), 0 12px 32px rgb(0 0 0 / .45);
+  --motion-fast: 120ms;
+  --motion-pop: 250ms;
+  --motion-morph: 420ms;
+  --motion-settle: 520ms;
+  --ease-enter: cubic-bezier(.22, 1, .36, 1);
+  --ease-settle: cubic-bezier(.23, 1, .32, 1);
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height-lg: 40px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  :root, .q-theme {
+    --control-height-sm: 40px;
+    --control-height-md: 40px;
+    --control-height-lg: 44px;
+  }
+}
+
+[data-gallery-theme="light"],
+[data-gallery-theme="light"] .q-theme {
+  --q-color-scheme: light;
+  --color-surface-canvas: #fafafc;
+  --color-surface-section: #eceef2;
+  --color-surface-card: #fff;
+  --color-surface-popover: #f4f5f8;
+  --color-border-default: rgb(26 27 34 / .14);
+  --color-border-strong: rgb(26 27 34 / .26);
+  --color-border-control: #70717a;
+  --color-text-primary: #1a1b22;
+  --color-text-secondary: #454652;
+  --color-text-tertiary: #595b67;
+  --color-action-primary: #1a1b22;
+  --color-action-on-primary: #fff;
+  --color-action-hover: #343640;
+  --color-brand-primary: #006985;
+  --color-brand-secondary: #a6225a;
+  --color-data-tertiary: #8a4d0c;
+  --color-status-success: #176445;
+  --color-status-warning: #805016;
+  --color-status-error: #9a303e;
+  --color-status-info: var(--color-brand-primary);
+  --color-focus: #1a1b22;
+  --color-control-fill: rgb(26 27 34 / .06);
+  --color-control-hover: rgb(26 27 34 / .10);
+  --color-control-selected: rgb(26 27 34 / .14);
+  --elevation-raised: 0 0 0 1px var(--color-border-default), 0 1px 2px rgb(26 27 34 / .08);
+  --elevation-floating: 0 0 0 1px var(--color-border-default), 0 4px 12px rgb(26 27 34 / .10), 0 12px 32px rgb(26 27 34 / .12);
+}

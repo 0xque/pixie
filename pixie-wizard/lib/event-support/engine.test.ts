@@ -4,7 +4,7 @@ import { casualPrompt, respondCasually } from "./chat";
 import { decide, DECISIONS, MODEL, retrieve, shareable, slackText, type Revision } from "./engine";
 import { protect, sha, unprotect } from "./crypto";
 import { importSource } from "./sources";
-import { acceptSlack, slackClient, slackSignature, type SlackInstallation } from "./slack";
+import { acceptSlack, fixtureMode, slackClient, slackSignature, type SlackInstallation } from "./slack";
 
 const content = readFileSync(new URL("../../fixtures/pocket-arcade.md", import.meta.url), "utf8");
 const handbook = { revision: "current", title: "Pocket Arcade", kind: "text", content, content_hash: sha(content) };
@@ -61,7 +61,7 @@ describe("Pocket Arcade decision boundary", () => {
       const body = JSON.parse(String(init.body));
       expect(body.state.passages[0].text).toBe(malicious);
       expect(body.questions.passage.instructions).not.toContain(malicious);
-      return Response.json({ model: MODEL, answers: { passage: { type: "choice", choice: "Here is an invented prize." }, conflict: { type: "noul", noul: 0 } } });
+      return Response.json({ model: MODEL, usage: { cost: 0 }, answers: { passage: { type: "choice", choice: "Here is an invented prize." }, conflict: { type: "noul", noul: 0 } } });
     });
     expect(result.passage).toBeUndefined();
     expect(shareable("Reach me at person@example.com", 700)).toBe(false);
@@ -78,6 +78,16 @@ describe("Pocket Arcade decision boundary", () => {
     expect(result).toEqual({ outcome: "rate_limited", retryAfter: 180 });
     expect(calls).toBe(1);
   });
+
+  test("an exact free model and explicit zero cost are required", async () => {
+    const question = "When does registration close?";
+    const { candidates } = retrieve(question, [handbook]);
+    for (const extra of [{ usage: { cost: 0.01 } }, { usage: {} }, { model: "perplexity/another-model" }]) {
+      const valid = await answer("p1", { p1: 1, no_match: 0 }).json();
+      const result = await decide(question, candidates, "fake", async () => Response.json({ ...valid, ...extra }));
+      expect(result).toEqual({ outcome: "provider_unavailable" });
+    }
+  });
 });
 
 test("the casual provider is called only for an explicit, bounded casual request", async () => {
@@ -89,6 +99,10 @@ test("the casual provider is called only for an explicit, bounded casual request
   expect(calls).toBe(0);
   expect(await respondCasually("chat: tell me a joke about penguins", generate)).toEqual({ outcome: "chat", text: "Chat with Pixie\nA fictional joke." });
   expect(calls).toBe(1);
+  expect((await respondCasually(
+    "chat: tell me a joke about penguins",
+    async () => "The new registration deadline is next year.",
+  )).outcome).toBe("chat_unavailable");
 });
 
 test("public ingestion stays on the selected allowlisted host and bounds redirects", async () => {
@@ -140,4 +154,20 @@ test("Slack renders the exact quote in plain text and keeps citations isolated",
     return Response.json({ ok: true, ts: "1561234444.000111" });
   });
   expect(await client.send("fixture", "C111", "1561234444.000000", "Input & *conditions*", "https://pixie.example/source")).toBe("1561234444.000111");
+});
+
+test("Vercel ignores the fixture transport flag", () => {
+  const { PIXIE_EVENT_FIXTURES, VERCEL } = process.env;
+  try {
+    process.env.PIXIE_EVENT_FIXTURES = "1";
+    delete process.env.VERCEL;
+    expect(fixtureMode()).toBe(true);
+    process.env.VERCEL = "1";
+    expect(fixtureMode()).toBe(false);
+  } finally {
+    if (PIXIE_EVENT_FIXTURES === undefined) delete process.env.PIXIE_EVENT_FIXTURES;
+    else process.env.PIXIE_EVENT_FIXTURES = PIXIE_EVENT_FIXTURES;
+    if (VERCEL === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = VERCEL;
+  }
 });

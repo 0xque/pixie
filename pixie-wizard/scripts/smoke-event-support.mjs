@@ -1,0 +1,407 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, createHmac } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
+import { chromium } from "playwright";
+
+const wizard = fileURLToPath(new URL("../", import.meta.url));
+const dbUrl = process.env.PIXIE_EVENT_SMOKE_DATABASE_URL;
+assert(dbUrl, "Point PIXIE_EVENT_SMOKE_DATABASE_URL at a new, empty local PostgreSQL database.");
+assert(["127.0.0.1", "localhost", "[::1]"].includes(new URL(dbUrl).hostname), "A loopback database is required.");
+const output = process.env.PIXIE_EVENT_SCREENSHOTS ?? "/tmp/pixie-event-screenshots";
+const [enabledPort, disabledPort] = [process.env.PIXIE_EVENT_SMOKE_PORT ?? "4901", "4902"];
+const base = "http://127.0.0.1:" + enabledPort;
+const publicUrl = process.env.PIXIE_EVENT_SMOKE_PUBLIC_URL ?? "https://pixie.example";
+const recoverySecret = "pixie-local-fixture-recovery-secret";
+const signatureSecret = "pocket-arcade-fixture-signing";
+const handbook = await readFile(join(wizard, "fixtures/pocket-arcade.md"), "utf8");
+const quote1 = "Registration closes on January 12, 2030 at 18:00 UTC. Register before this time to submit an entry.";
+const quote2 = quote1.replace("January 12", "January 14");
+const question = "When does registration close?";
+const prize = "What prize does Pocket Arcade give?";
+const handoff = "I couldn't verify an answer in the approved event sources. A helper can pick up this question.";
+const clarification = "This is Chat with Pixie. For event support, mention Pixie in the event's designated support channel, where it can check approved sources or hand off to a helper.";
+const team = "TPOCKET";
+const supportChannel = "CPOCKET";
+const casualChannel = "CCASUAL";
+const users = [
+  { id: "organizer", team, role: "owner", token: "1".repeat(64) },
+  { id: "helper", team, role: "helper", token: "2".repeat(64) },
+  { id: "member", team, role: "contributor", token: "3".repeat(64) },
+  { id: "member", team: "TOTHER", role: "contributor", token: "4".repeat(64) },
+  { id: "organizer", team: "TOTHER", role: "owner", token: "5".repeat(64) },
+];
+const operators = users.map(({ token, ...user }) => ({
+  ...user, tokenHash: createHash("sha256").update(token).digest("hex"),
+}));
+const offlineEnv = { ...process.env, NEXT_TELEMETRY_DISABLED: "1" };
+for (const name of Object.keys(offlineEnv)) {
+  if (name.startsWith("PIXIE_EVENT_") || name.startsWith("VERCEL") || name === "DATABASE_URL" || name === "CRON_SECRET") delete offlineEnv[name];
+}
+const fixtureEnv = {
+  ...offlineEnv, PIXIE_EVENT_ENABLED: "1", PIXIE_EVENT_FIXTURES: "1", PIXIE_EVENT_MASTER_KEY: "9".repeat(64),
+  PIXIE_EVENT_DATABASE_URL: dbUrl, PIXIE_EVENT_PUBLIC_URL: publicUrl, CRON_SECRET: recoverySecret,
+  PIXIE_EVENT_OPERATORS: JSON.stringify(operators),
+};
+const log = [];
+const servers = [];
+const checks = [];
+const started = performance.now();
+const pool = new pg.Pool({ connectionString: dbUrl });
+let browser;
+
+function passed(label) {
+  checks.push(label);
+  console.log("PASS " + label);
+}
+
+async function waitFor(read, label, timeout = 6000) {
+  const end = performance.now() + timeout;
+  do {
+    const value = await read();
+    if (value) return value;
+    await delay(25);
+  } while (performance.now() < end);
+  assert.fail("Timed out waiting for " + label);
+}
+
+async function start(port, env, capture = []) {
+  const child = spawn(process.execPath, [join(wizard, "node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", port], {
+    cwd: wizard, env, stdio: ["ignore", "pipe", "pipe"],
+  });
+  servers.push(child);
+  child.stdout.on("data", (line) => capture.push(String(line)));
+  child.stderr.on("data", (line) => capture.push(String(line)));
+  const url = "http://127.0.0.1:" + port;
+  await waitFor(async () => {
+    assert.equal(child.exitCode, null, capture.join(""));
+    return fetch(url + "/event-support").catch(() => null);
+  }, "Next.js production server");
+  return url;
+}
+
+async function context(options) {
+  const result = await browser.newContext({ baseURL: base, reducedMotion: "reduce", ...options });
+  result.setDefaultTimeout(8000);
+  await result.route("**/*", (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+  return result;
+}
+
+function form(page, name) {
+  return page.getByRole("form", { name, exact: true });
+}
+
+async function submit(page, label, inputs, checks = []) {
+  const target = form(page, label);
+  for (const [name, value] of Object.entries(inputs)) await target.getByLabel(name, { exact: true }).fill(value);
+  for (const name of checks) await target.getByLabel(name, { exact: true }).check();
+  await target.getByRole("button", { name: label, exact: true }).click();
+  return target;
+}
+
+async function signIn(page, user) {
+  await page.goto("/event-support");
+  await submit(page, "Sign in", { "Slack workspace ID": user.team, "Operator name": user.id, "Operator access token": user.token });
+  await page.getByRole("button", { name: "Sign out", exact: true }).waitFor();
+}
+
+async function configure(page, fixtureTeam, fixtureChannel, eventName) {
+  await submit(page, "Connect Slack", { "Slack app ID": fixtureTeam === team ? "APOCKET" : "AOTHER", "Slack bot token": "xoxb-fixture-" + fixtureTeam.toLowerCase(), "Slack signing secret": signatureSecret });
+  await page.getByText("Slack bot token verified for this workspace. Test the signing secret with Slack's URL challenge.").waitFor();
+  await submit(page, "Create event", { "Event slug": "pocket-arcade", "Event name": eventName, "Public support channel ID": fixtureChannel, "Redacted review retention in days (0 disables)": "3" },
+    ["Enable support in this public channel"]);
+  await page.locator("#sources").getByRole("heading", { name: eventName }).waitFor();
+}
+
+async function draft(page, title, content, upload = false) {
+  const add = page.locator("#sources").getByText("Add source revision", { exact: true });
+  if (!await add.locator("..").evaluate((details) => details.open)) await add.click();
+  const target = form(page, "Save draft source");
+  if (upload) {
+    await target.getByLabel("Upload text or Markdown").setInputFiles({ name: "pocket-arcade.md", mimeType: "text/markdown", buffer: Buffer.from(content) });
+  }
+  await submit(page, "Save draft source", { "Source slug": "event-rules", "Source title": title, ...(upload ? {} : { "Source text": content }) });
+  const summary = page.locator("#sources summary").filter({ hasText: title });
+  await summary.getByText("draft", { exact: true }).waitFor();
+  return summary;
+}
+
+async function approve(page, summary) {
+  await summary.click();
+  const details = summary.locator("..");
+  const approve = details.getByRole("form", { name: "Approve public revision" });
+  await approve.getByLabel("Publish this reviewed text as a cited source").check();
+  await approve.getByRole("button", { name: "Approve public revision" }).click();
+  await summary.getByText("approved", { exact: true }).waitFor();
+}
+
+function postEvent(id, text, channel = supportChannel, type = "event_callback") {
+  const stamp = Math.floor(Date.now() / 1000).toString();
+  const body = JSON.stringify(type === "url_verification" ? { type, challenge: "pocket-fixture-challenge" } : {
+    type, team_id: team, api_app_id: "APOCKET", event_id: id,
+    event: { type: "app_mention", user: "UMEMBER", channel, ts: stamp + ".120001", text: "<@UPIXIE> " + text },
+  });
+  const signature = "v0=" + createHmac("sha256", signatureSecret).update("v0:" + stamp + ":" + body).digest("hex");
+  return fetch(base + "/api/event-support/slack/" + team, {
+    method: "POST", body, headers: { "Content-Type": "application/json", "x-slack-request-timestamp": stamp, "x-slack-signature": signature },
+  });
+}
+
+async function delivered(id, table = "event_jobs") {
+  return waitFor(async () => {
+    const { rows: [row] } = await pool.query(`SELECT * FROM ${table} WHERE team=$1 AND event_id=$2`, [team, id]);
+    return row && ["sent", "handoff", "uncertain"].includes(row.state) && row;
+  }, "delivery " + id);
+}
+
+function messages() {
+  return log.join("").split("\n").filter((line) => line.startsWith("[fixture Slack] "))
+    .map((line) => JSON.parse(line.slice("[fixture Slack] ".length)));
+}
+
+async function preview(page, text, status) {
+  const target = await submit(page, "Check question", { "Event support question": text });
+  await target.getByText(status, { exact: true }).waitFor();
+  return target;
+}
+
+async function screenshot(page, name, fullPage) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: join(output, name + ".png"), fullPage, animations: "disabled" });
+}
+
+try {
+  const existing = await pool.query("SELECT count(*)::int AS total FROM pg_tables WHERE schemaname='public'");
+  assert.equal(existing.rows[0].total, 0, "Use a dedicated empty database. The smoke leaves its fictional records in place.");
+  execFileSync(process.execPath, [join(wizard, "scripts/migrate.mjs"), "--event"], { cwd: wizard, env: fixtureEnv, stdio: "inherit" });
+  console.log((await pool.query("SHOW server_version")).rows[0].server_version);
+  await mkdir(output, { recursive: true });
+
+  const disabledBase = await start(disabledPort, offlineEnv, log);
+  assert.equal((await fetch(disabledBase + "/event-support")).status, 404);
+  assert.equal((await fetch(disabledBase + "/api/event-support/health")).status, 404);
+  await start(enabledPort, fixtureEnv, log);
+  assert.match(await (await fetch(base + "/event-support")).text(), /Operator sign-in/);
+  const health = await fetch(base + "/api/event-support/health");
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true });
+  assert.equal((await fetch(base + "/api/event-support/drain")).status, 401);
+  const cron = await fetch(base + "/api/event-support/drain", { headers: { Authorization: "Bearer " + recoverySecret } });
+  assert.equal(cron.status, 200);
+  passed("Production build respects the startup flag, migrated Postgres, and authenticated recovery route");
+
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--no-sandbox"] });
+  const desktop = await context({ viewport: { width: 1440, height: 1000 } });
+  const organizer = await desktop.newPage();
+  const pageErrors = [];
+  organizer.on("pageerror", (error) => pageErrors.push(String(error)));
+  await organizer.goto("/event-support");
+  assert.equal((await desktop.request.get("/api/event-support/reviews")).status(), 403);
+  await submit(organizer, "Sign in", { "Slack workspace ID": team, "Operator name": "organizer", "Operator access token": "0".repeat(64) });
+  await organizer.getByText("Sign-in failed.").waitFor();
+  await signIn(organizer, users[0]);
+  await organizer.getByText("Organizer", { exact: true }).waitFor();
+  await configure(organizer, team, supportChannel, "Pocket Arcade");
+  const challenge = await postEvent("", "", undefined, "url_verification");
+  assert.equal(challenge.status, 200);
+  assert.equal(await challenge.text(), "pocket-fixture-challenge");
+  passed("Organizer sign-in, named-workspace setup, and signed Slack URL challenge");
+
+  const source1 = await draft(organizer, "Pocket Arcade handbook", handbook, true);
+  const unapproved = await preview(organizer, question, "Would hand off");
+  assert.equal(await unapproved.getByRole("link", { name: "Source snapshot" }).count(), 0);
+  await approve(organizer, source1);
+  const noKey = await preview(organizer, question, "Would hand off");
+  await noKey.getByText(/no key/).waitFor();
+  const key = "sk-or-fixture-pocket-member";
+  const member = await (await context()).newPage();
+  await signIn(member, users[2]);
+  assert.equal(await member.getByRole("link", { name: "Sources", exact: true }).count(), 0);
+  assert.equal(await member.getByRole("link", { name: "Inbox", exact: true }).count(), 0);
+  assert.equal(await member.getByRole("link", { name: "Preview", exact: true }).count(), 0);
+  assert.equal(await member.getByRole("link", { name: "Settings", exact: true }).count(), 0);
+  assert.equal((await member.request.get("/api/event-support/reviews")).status(), 403);
+  await submit(member, "Add OpenRouter key", { "OpenRouter key": key });
+  await member.getByText("Set a daily budget and authorize the chosen event").waitFor();
+  await submit(member, "Add OpenRouter key", { "OpenRouter key": key }, ["Allow this event to use my key for public source selection"]);
+  await member.getByRole("button", { name: "Revoke my key" }).waitFor();
+  assert(!((await member.content()).includes(key)));
+  await organizer.reload();
+  assert.equal(await organizer.getByRole("button", { name: "Rotate OpenRouter key or update scope" }).count(), 0);
+  passed("Draft approval and member-only, explicitly consented, event-scoped key contribution");
+
+  const lock = await pool.connect();
+  let acked = false;
+  let pending;
+  let firstAckMs;
+  try {
+    await lock.query("BEGIN");
+    await lock.query("LOCK TABLE event_jobs IN ACCESS EXCLUSIVE MODE");
+    const startedAck = performance.now();
+    pending = postEvent("EvQuoteFirst", question).then((response) => {
+      acked = true;
+      firstAckMs = Math.round(performance.now() - startedAck);
+      return response;
+    });
+    await waitFor(async () => (await pool.query(
+      "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%INSERT INTO event_jobs%'",
+    )).rowCount > 0, "enqueue waiting for PostgreSQL commit", 1000);
+    assert.equal(acked, false, "Slack was acknowledged before durable enqueue could complete");
+  } finally {
+    await lock.query("ROLLBACK");
+    lock.release();
+  }
+  assert.equal((await pending).status, 200);
+  assert(firstAckMs < 3000, "Fake Slack acknowledgment exceeded three seconds");
+  const accepted = await pool.query("SELECT event_id FROM event_receipts WHERE team=$1 AND event_id=$2", [team, "EvQuoteFirst"]);
+  assert.equal(accepted.rowCount, 1);
+  const first = await delivered("EvQuoteFirst");
+  assert.equal(first.outcome, "quote");
+  assert.equal(first.question, null);
+  assert(first.revision && first.passage);
+  const sourcePath = `/api/event-support/source/${team}/pocket-arcade/${first.revision}`;
+  assert(messages().some((item) => item.text === quote1 && item.citation === publicUrl + sourcePath));
+  const snapshot = await fetch(base + sourcePath);
+  assert.equal(snapshot.status, 200);
+  assert((await snapshot.text()).includes(quote1));
+  passed("Signed Slack event waits on the durable receipt, then delivers the verbatim quote and active citation");
+
+  const [dup1, dup2] = await Promise.all([postEvent("EvQuoteFirst", question), postEvent("EvQuoteFirst", question)]);
+  assert.equal(dup1.status, 200);
+  assert.equal(dup2.status, 200);
+  assert.equal((await pool.query("SELECT 1 FROM event_jobs WHERE team=$1 AND event_id=$2", [team, "EvQuoteFirst"])).rowCount, 1);
+  assert.equal(messages().filter((item) => item.text === quote1).length, 1);
+  assert.equal((await postEvent("EvPrizeUnknown", prize)).status, 200);
+  const unknown = await delivered("EvPrizeUnknown");
+  assert.equal(unknown.state, "handoff");
+  assert(["unsupported", "no_match"].includes(unknown.outcome));
+  assert.equal(unknown.revision, null);
+  assert(messages().some((item) => item.text === handoff && !item.citation));
+  passed("Duplicate Slack receipts send once and an unknown prize reaches the helper inbox without a citation");
+
+  const before = await preview(organizer, question, "Verified source quote");
+  await before.getByText(/cached quote/).waitFor();
+  const source2 = await draft(organizer, "Pocket Arcade handbook · revision 2", handbook.replace(quote1, quote2));
+  await approve(organizer, source2);
+  assert.equal(await organizer.getByText(quote1, { exact: true }).filter({ visible: true }).count(), 0);
+  assert.equal((await fetch(base + sourcePath)).status, 404);
+  assert.equal((await pool.query("SELECT 1 FROM event_quote_cache WHERE revision=$1", [first.revision])).rowCount, 0);
+  assert.equal((await postEvent("EvQuoteCurrent", question)).status, 200);
+  const current = await delivered("EvQuoteCurrent");
+  assert.equal(current.outcome, "quote");
+  assert.notEqual(current.revision, first.revision);
+  assert(messages().some((item) => item.text === quote2 && item.citation.endsWith(current.revision)));
+  const crossTenantCitation = await fetch(base + `/api/event-support/source/TOTHER/pocket-arcade/${current.revision}`);
+  assert.equal(crossTenantCitation.status, 404);
+  passed("Approving a replacement resets Preview, invalidates the cached quote and old citation, and sends the new rule");
+
+  const helper = await (await context()).newPage();
+  await signIn(helper, users[1]);
+  const helperJob = helper.locator("#inbox summary").filter({ hasText: "Needs a helper" });
+  await helperJob.click();
+  const review = helperJob.locator("..").getByRole("form", { name: "Save review" });
+  await review.getByLabel("Review label").selectOption("unsupported");
+  await review.getByRole("button", { name: "Save review" }).click();
+  await helperJob.locator("..").getByText("Review updated.").waitFor();
+  const exported = await helper.request.get("/api/event-support/reviews");
+  assert.equal(exported.status(), 200);
+  assert((await exported.json()).some((row) => row.event_id === "EvPrizeUnknown" && row.label === "unsupported"));
+  const otherOwner = await (await context()).newPage();
+  await signIn(otherOwner, users[4]);
+  await configure(otherOwner, "TOTHER", "COTHER", "Mini Lanterns");
+  assert.equal(await otherOwner.getByText("Pocket Arcade", { exact: true }).count(), 0);
+  assert.deepEqual(await (await otherOwner.request.get("/api/event-support/reviews")).json(), []);
+  const otherMember = await (await context()).newPage();
+  await signIn(otherMember, users[3]);
+  assert.deepEqual(await otherMember.locator("#keys select option").allTextContents(), ["Mini Lanterns"]);
+  assert.equal(await otherMember.getByRole("button", { name: "Revoke my key" }).count(), 0);
+  const oldVersion = (await pool.query("SELECT version FROM event_keys WHERE team=$1 AND owner=$2", [team, users[2].id])).rows[0].version;
+  await submit(member, "Rotate OpenRouter key or update scope", { "OpenRouter key": "sk-or-fixture-pocket-rotated", "Maximum requests per UTC day": "12" }, ["Allow this event to use my key for public source selection"]);
+  await member.getByText(/12 requests per UTC day/).waitFor();
+  const rotated = (await pool.query("SELECT version,daily_budget FROM event_keys WHERE team=$1 AND owner=$2", [team, users[2].id])).rows[0];
+  assert.notEqual(rotated.version, oldVersion);
+  assert.equal(rotated.daily_budget, 12);
+  await submit(member, "Revoke my key", {});
+  await member.getByRole("button", { name: "Add OpenRouter key" }).waitFor();
+  const afterRevoke = await preview(organizer, question, "Would hand off");
+  await afterRevoke.getByText(/no key/).waitFor();
+  await submit(member, "Add OpenRouter key", { "OpenRouter key": "sk-or-fixture-pocket-restored" }, ["Allow this event to use my key for public source selection"]);
+  await member.getByRole("button", { name: "Revoke my key" }).waitFor();
+  passed("Helper review, unrelated workspace isolation, and revoking/replacing a key");
+
+  const inactiveChatKey = "chat-fixture-pocket-casual";
+  await submit(organizer, "Enable fixture chat", { "Public casual channel ID": supportChannel, "Separate fixture chat key": inactiveChatKey }, ["Authorize this channel and separate chat provider"]);
+  await organizer.getByText("Use a separate public casual channel").waitFor();
+  await submit(organizer, "Enable fixture chat", { "Public casual channel ID": casualChannel, "Separate fixture chat key": inactiveChatKey }, ["Authorize this channel and separate chat provider"]);
+  await organizer.getByText(/Enabled in CCASUAL/).waitFor();
+  assert.equal((await postEvent("EvChatPenguin", "chat: tell me a joke about penguins", casualChannel)).status, 200);
+  assert.equal((await delivered("EvChatPenguin", "event_chat_jobs")).outcome, "chat");
+  assert(messages().some((item) => item.text.startsWith("Chat with Pixie\nA tiny penguin") && !item.citation));
+  assert.equal((await postEvent("EvChatRules", "chat: " + prize, casualChannel)).status, 200);
+  assert.equal((await delivered("EvChatRules", "event_chat_jobs")).outcome, "support_clarification");
+  assert(messages().some((item) => item.text === clarification && !item.citation));
+  assert.equal((await pool.query("SELECT 1 FROM event_jobs WHERE event_id IN ('EvChatPenguin','EvChatRules')")).rowCount, 0);
+  passed("Separate casual channel generates fixture chat and redirects the rule question without inventing a prize");
+
+  await organizer.reload();
+  await organizer.keyboard.press("Tab");
+  const focusedButton = organizer.getByRole("button", { name: "Sign out" });
+  assert(await focusedButton.evaluate((el) => el === document.activeElement && getComputedStyle(el).outlineStyle === "solid"));
+  await organizer.keyboard.press("Tab");
+  const sourcesLink = organizer.getByRole("link", { name: "Sources", exact: true });
+  assert(await sourcesLink.evaluate((el) => el === document.activeElement));
+  await organizer.keyboard.press("Enter");
+  assert.equal(new URL(organizer.url()).hash, "#sources");
+  const approvedSummary = organizer.locator("#sources summary").filter({ hasText: "revision 2" });
+  await approvedSummary.focus();
+  await organizer.keyboard.press("Enter");
+  assert(await approvedSummary.locator("..").evaluate((el) => el.open));
+  await organizer.keyboard.press("Enter");
+  assert.equal(await approvedSummary.locator("..").evaluate((el) => el.open), false);
+  assert.deepEqual(await focusedButton.evaluate((el) => [
+    matchMedia("(prefers-reduced-motion: reduce)").matches, getComputedStyle(el).transitionDuration,
+  ]), [true, "0s"]);
+  assert.equal(await organizer.locator(".q-surface").count() > 0, true);
+  const nextQuote = await preview(organizer, question, "Verified source quote");
+  await nextQuote.getByText(question, { exact: true }).waitFor();
+  assert.equal(await nextQuote.locator("blockquote").textContent(), quote2);
+  const citation = await nextQuote.getByRole("link", { name: "Source snapshot" }).getAttribute("href");
+  assert.equal(citation, publicUrl + `/api/event-support/source/${team}/pocket-arcade/${current.revision}`);
+  await organizer.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(organizer, "pixie-pocket-arcade-desktop", true);
+  await screenshot(organizer, "pixie-pocket-arcade-verified-quote", false);
+  const handoffPreview = await preview(organizer, prize, "Would hand off");
+  await handoffPreview.getByText(prize, { exact: true }).waitFor();
+  await handoffPreview.getByText(handoff, { exact: true }).waitFor();
+  const reviewedHandoff = organizer.locator("#inbox summary").filter({ hasText: "Needs a helper" });
+  await reviewedHandoff.click();
+  await reviewedHandoff.locator("..").getByText(/Fixture Slack thread/).waitFor();
+  await organizer.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(organizer, "pixie-pocket-arcade-handoff", false);
+
+  const mobile = await (await context({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })).newPage();
+  await signIn(mobile, users[0]);
+  const mobileQuote = await preview(mobile, question, "Verified source quote");
+  assert.equal(await mobileQuote.locator("blockquote").textContent(), quote2);
+  const size = await mobile.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
+  assert.deepEqual(size, { viewport: 390, document: 390 });
+  await mobile.setViewportSize({ width: 320, height: 680 });
+  assert.deepEqual(await mobile.evaluate(() => [innerWidth, document.documentElement.scrollWidth]), [320, 320]);
+  await mobile.setViewportSize({ width: 390, height: 844 });
+  await mobile.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(mobile, "pixie-pocket-arcade-mobile", true);
+  assert.deepEqual(pageErrors, []);
+  passed("Keyboard navigation, focus, reduced motion, mobile layout and four signed-in browser screenshots");
+  console.log(`${checks.length}/${checks.length} production smoke scenarios passed in ${Math.round(performance.now() - started)} ms (first signed event ACK ${firstAckMs} ms)`);
+} catch (error) {
+  console.error(log.join(""));
+  throw error;
+} finally {
+  await browser?.close();
+  for (const child of servers) child.kill("SIGTERM");
+  await pool.end();
+}

@@ -76,9 +76,16 @@ export function citation(team: string, event: string, revision: string) {
 export async function preview(team: string, event: string, question: string) {
   const started = performance.now();
   const result = await select(team, event, question);
-  const current = result.passage && (await sources(team, event)).flatMap(passages).find(
-    (row) => row.id === result.passage?.id && row.revision === result.passage?.revision && row.text === result.passage?.text,
-  );
+  let current: Passage | undefined;
+  if (result.passage) {
+    const [revisions, versions] = await Promise.all([sources(team, event), authorizedKeys(team, event)]);
+    if (JSON.stringify(revisions.map((row) => row.revision)) === JSON.stringify(result.sourceRevisions) &&
+      JSON.stringify(versions) === JSON.stringify(result.versions)) {
+      current = revisions.flatMap(passages).find(
+        (row) => row.id === result.passage?.id && row.revision === result.passage?.revision && row.text === result.passage?.text,
+      );
+    }
+  }
   return {
     outcome: current ? result.outcome : result.passage ? "stale" : result.outcome,
     cache: Boolean(current && result.cache), latencyMs: Math.round(performance.now() - started),
@@ -164,10 +171,10 @@ async function handle(job: Job) {
     // Persist the send intent before making the request. Never resend an ambiguous delivery.
     await transaction(async (client) => {
       const { rows: [active] } = await client.query(
-        `SELECT w.slack_version,c.active FROM event_workspaces w JOIN event_channels c USING(team)
+        `SELECT w.slack_version,c.active,c.channel FROM event_workspaces w JOIN event_channels c USING(team)
          WHERE w.team=$1 AND c.event=$2 FOR UPDATE OF w`, [team, event],
       );
-      let allowed = active?.active && active.slack_version === job.slack_version;
+      let allowed = active?.active && active.slack_version === job.slack_version && active.channel === job.channel;
       if (selected && allowed) {
         const { rows: current } = await client.query(
           "SELECT revision FROM event_sources WHERE team=$1 AND event=$2 AND status='approved' ORDER BY revision", [team, event],

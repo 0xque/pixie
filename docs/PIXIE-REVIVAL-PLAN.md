@@ -2,6 +2,8 @@
 
 Pixie is a self-hostable Slack event-support bot. Vercel is the first hosting target. Operators bring their own Slack apps. Development and CI use fake credentials and transports. The Slack Socket Mode Core remains available as a separate compatibility path.
 
+See the [Vercel Event Support runbook](event-support-vercel.md) for setup and the offline acceptance test.
+
 ## 1. Install and connect
 
 - Use the Wizard's Next.js Node runtime for the Slack Events API, with external PostgreSQL for durable state and the queue. Verify Slack signatures against the original bytes and reject stale requests. Acknowledge only after enqueue; lease and bound work after the response. Run a recovery drain on a scheduler.

@@ -76,7 +76,7 @@ export async function decide(question: string, candidates: Passage[], key: strin
     }
     if (!response.ok) return { outcome: "provider_unavailable" };
     const body = JSON.parse((await readBounded(response.body, 16000)).toString("utf8"));
-    if (body.model !== MODEL || (body.usage?.cost !== undefined && body.usage.cost !== 0)) return { outcome: "provider_unavailable" };
+    if (body.model !== MODEL || body.usage?.cost !== 0) return { outcome: "provider_unavailable" };
     const answer = body.answers?.passage;
     const conflict = body.answers?.conflict;
     if (conflict?.type !== "noul" || !probability(conflict.noul) || conflict.noul > 0.10) return { outcome: "conflict" };

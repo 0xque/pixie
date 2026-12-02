@@ -18,7 +18,7 @@ export async function respondCasually(text: string, generate: (prompt: string) =
   const prompt = casualPrompt(text);
   if (!prompt) return { outcome: "support_clarification", text: CHAT_CLARIFICATION };
   const answer = await generate(prompt);
-  return answer && shareable(answer, 900)
+  return answer && shareable(answer, 900) && !eventWords.test(answer)
     ? { outcome: "chat", text: "Chat with Pixie\n" + answer }
     : { outcome: "chat_unavailable", text: "Chat with Pixie is unavailable right now." };
 }
@@ -46,13 +46,14 @@ export async function generateCasual(prompt: string, key: string, request: typeo
     if (!response.ok) return null;
     const body = JSON.parse((await readBounded(response.body, 16000)).toString("utf8"));
     const answer = body.choices?.[0]?.message?.content;
-    return body.model === CHAT_MODEL && (body.usage?.cost === undefined || body.usage.cost === 0) && typeof answer === "string" ? answer : null;
+    return body.model === CHAT_MODEL && body.usage?.cost === 0 && typeof answer === "string" ? answer : null;
   } catch {
     return null;
   }
 }
 
 export async function enqueueChat(install: SlackInstallation, event: SlackEvent) {
+  if (!chatReady()) return false;
   const result = await query(
     `WITH accepted AS (
        SELECT c.team,w.slack_version,c.version FROM event_chat_settings c JOIN event_workspaces w USING(team)
@@ -108,7 +109,7 @@ export async function drainChat(team: string | null) {
         "SELECT state FROM event_chat_jobs WHERE team=$1 AND event_id=$2 AND lease_until>$3 FOR UPDATE", [...ids, Date.now()],
       );
       if (currentJob?.state !== "sending") return;
-      if (!active?.enabled || active.slack_version !== job.slack_version) {
+      if (!chatReady() || !active?.enabled || active.slack_version !== job.slack_version) {
         await client.query("UPDATE event_chat_jobs SET state='discarded',outcome='policy_changed' WHERE team=$1 AND event_id=$2", ids);
         return;
       }

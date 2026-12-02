@@ -3,7 +3,7 @@ import type { Actor, Role } from "./auth";
 import { digest, fingerprint, protect, sha } from "./crypto";
 import { installation, query, transaction } from "./db";
 import { passages, shareable } from "./engine";
-import { preview } from "./runtime";
+import { HANDOFF, preview } from "./runtime";
 import { fixtureMode, slackTransport } from "./slack";
 import { importSource } from "./sources";
 import { chatReady } from "./chat";
@@ -123,8 +123,15 @@ export async function administer(actor: Actor, form: FormData) {
   }
   if (action === "preview") {
     requireRole(actor, "owner", "helper");
-    const result = await preview(team, event, field("question"));
-    return { message: result.text ? "Verified source quote." : "Would hand off.", preview: result };
+    const question = field("question");
+    const result = await preview(team, event, question);
+    return {
+      message: result.text ? "Verified source quote" : "Would hand off",
+      preview: {
+        ...result, question: shareable(question, 700) ? question : undefined,
+        handoff: result.text ? undefined : HANDOFF,
+      },
+    };
   }
   if (action === "source-add") {
     requireRole(actor, "owner");

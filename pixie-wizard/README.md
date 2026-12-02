@@ -3,6 +3,10 @@
 Wizard stopped being "create me another Pixie server" and became "manage
 programs connected to the Pixie network".
 
+## Event Support
+
+The feature-flagged `/event-support` dashboard and Slack HTTP worker are documented in the [Vercel Event Support runbook](../docs/event-support-vercel.md).
+
 ## Hosted Pixie (default)
 
 One shared `@Pixie` app serves every program. Onboarding is configuration:

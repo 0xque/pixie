@@ -8,7 +8,7 @@ import { actor, signIn, signOut } from "@/lib/event-support/auth";
 export type ActionResult = {
   message?: string;
   error?: boolean;
-  preview?: { text?: string; citation?: string; outcome: string; cache: boolean; latencyMs: number };
+  preview?: { question?: string; text?: string; citation?: string; handoff?: string; outcome: string; cache: boolean; latencyMs: number };
 };
 
 export async function login(_previous: ActionResult, form: FormData): Promise<ActionResult> {

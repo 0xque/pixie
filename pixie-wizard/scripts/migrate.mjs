@@ -5,21 +5,24 @@ import pg from "pg";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const migrationDir = path.join(root, "..", "db", "migrations");
-const databaseUrl = process.env.DATABASE_URL;
+const eventOnly = process.argv.includes("--event");
+const databaseUrl = eventOnly ? process.env.PIXIE_EVENT_DATABASE_URL || process.env.DATABASE_URL : process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
 
 const pool = new pg.Pool({
   connectionString: databaseUrl,
-  ssl: /sslmode=require/.test(databaseUrl) ? { rejectUnauthorized: false } : undefined,
+  ssl: eventOnly && !["localhost", "127.0.0.1", "postgres", "[::1]"].includes(new URL(databaseUrl).hostname) ? { rejectUnauthorized: true } : undefined,
 });
 
 try {
   const client = await pool.connect();
   try {
     await client.query("begin");
+    await client.query("select pg_advisory_xact_lock(695574231)");
+    if (!eventOnly) await client.query(await readFile(path.join(root, "..", "db", "schema.sql"), "utf8"));
     await client.query(`create table if not exists wizard_schema_migrations (version text primary key, applied_at timestamptz not null default now())`);
     const applied = new Set((await client.query("select version from wizard_schema_migrations")).rows.map((row) => row.version));
-    const files = (await readdir(migrationDir)).filter((file) => /^\d+_.+\.sql$/.test(file)).sort();
+    const files = (await readdir(migrationDir)).filter((file) => eventOnly ? /^\d+_event_support.*\.sql$/.test(file) : /^\d+_.+\.sql$/.test(file)).sort();
     for (const file of files) {
       if (applied.has(file)) continue;
       await client.query(await readFile(path.join(migrationDir, file), "utf8"));

@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun ../scripts/run-tests.mjs --wizard",
     "migrate": "node scripts/migrate.mjs",
+    "migrate:event": "node scripts/migrate.mjs --event",
     "archive:programs": "bun scripts/program-reset-wizard.mjs --archive-only",
     "reset:programs": "bun scripts/program-reset-wizard.mjs"
   },

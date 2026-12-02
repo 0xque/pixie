@@ -14,6 +14,7 @@ assert(dbUrl, "Point PIXIE_EVENT_SMOKE_DATABASE_URL at a new, empty local Postgr
 assert(["127.0.0.1", "localhost", "[::1]"].includes(new URL(dbUrl).hostname), "A loopback database is required.");
 const output = process.env.PIXIE_EVENT_SCREENSHOTS ?? "/tmp/pixie-event-screenshots";
 const [enabledPort, disabledPort] = [process.env.PIXIE_EVENT_SMOKE_PORT ?? "4901", "4902"];
+const recoveryPort = process.env.PIXIE_EVENT_SMOKE_RECOVERY_PORT ?? "4903";
 const base = "http://127.0.0.1:" + enabledPort;
 const publicUrl = process.env.PIXIE_EVENT_SMOKE_PUBLIC_URL ?? "https://pixie.example";
 const recoverySecret = "pixie-local-fixture-recovery-secret";
@@ -139,14 +140,14 @@ async function approve(page, summary) {
   await summary.getByText("approved", { exact: true }).waitFor();
 }
 
-function postEvent(id, text, channel = supportChannel, type = "event_callback") {
+function postEvent(id, text, { channel = supportChannel, type = "event_callback", origin = base } = {}) {
   const stamp = Math.floor(Date.now() / 1000).toString();
   const body = JSON.stringify(type === "url_verification" ? { type, challenge: "pocket-fixture-challenge" } : {
     type, team_id: team, api_app_id: "APOCKET", event_id: id,
     event: { type: "app_mention", user: "UMEMBER", channel, ts: stamp + ".120001", text: "<@UPIXIE> " + text },
   });
   const signature = "v0=" + createHmac("sha256", signatureSecret).update("v0:" + stamp + ":" + body).digest("hex");
-  return fetch(base + "/api/event-support/slack/" + team, {
+  return fetch(origin + "/api/event-support/slack/" + team, {
     method: "POST", body, headers: { "Content-Type": "application/json", "x-slack-request-timestamp": stamp, "x-slack-signature": signature },
   });
 }
@@ -172,6 +173,101 @@ async function preview(page, text, status) {
 async function screenshot(page, name, fullPage) {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(output, name + ".png"), fullPage, animations: "disabled" });
+}
+
+async function verifyRecovery(helper, expectedQuote) {
+  const origin = await start(recoveryPort, { ...fixtureEnv, PIXIE_EVENT_FIXTURE_DEFER_DRAIN: "1" }, log);
+  const path = "/api/event-support/drain";
+  const job = async (id) => (await pool.query("SELECT * FROM event_jobs WHERE team=$1 AND event_id=$2", [team, id])).rows[0];
+  const queue = async (id, text = question) => {
+    assert.equal((await postEvent(id, text, { origin })).status, 200);
+    const record = await job(id);
+    assert.equal(record.state, "queued");
+    assert(record.question && record.question !== text);
+  };
+  const recover = async () => {
+    const response = await fetch(origin + path, { headers: { Authorization: "Bearer " + recoverySecret } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+  };
+
+  const firstId = "EvRecoveryFirst";
+  const beforeFirst = messages().length;
+  const paraphrase = "When is registration due?";
+  await queue(firstId, paraphrase);
+  await queue(firstId, paraphrase);
+  assert.equal((await fetch(origin + path)).status, 401);
+  assert.equal((await job(firstId)).state, "queued");
+  assert.equal(messages().length, beforeFirst);
+  const receipts = await pool.query("SELECT 1 FROM event_receipts WHERE team=$1 AND event_id=$2", [team, firstId]);
+  assert.equal(receipts.rowCount, 1);
+  await recover();
+  const sent = await job(firstId);
+  const sourcePath = `/api/event-support/source/${team}/pocket-arcade/${expectedQuote.revision}`;
+  assert.equal(sent.state, "sent");
+  assert.equal(sent.outcome, "quote");
+  assert.equal(sent.revision, expectedQuote.revision);
+  assert.equal(sent.passage, expectedQuote.passage);
+  assert.equal(sent.question, null);
+  assert(sent.slack_ts);
+  assert.deepEqual(messages().slice(beforeFirst), [{ text: quote2, citation: publicUrl + sourcePath }]);
+  const snapshot = await fetch(origin + sourcePath);
+  assert.equal(snapshot.status, 200);
+  assert((await snapshot.text()).includes(quote2));
+  assert.equal((await postEvent(firstId, paraphrase, { origin })).status, 200);
+  await recover();
+  assert.equal((await job(firstId)).slack_ts, sent.slack_ts);
+  assert.equal(messages().length, beforeFirst + 1);
+  passed("A signed event with immediate drain skipped is recovered once with the exact quote and active citation, despite duplicate deliveries");
+
+  const sendingId = "EvRecoverySending";
+  await queue(sendingId);
+  await recover();
+  const deliveredBeforeCrash = await job(sendingId);
+  assert.equal(deliveredBeforeCrash.state, "sent");
+  assert(deliveredBeforeCrash.slack_ts);
+  const beforeExpired = messages().length;
+
+  const processingId = "EvRecoveryProcessing";
+  await queue(processingId, prize);
+  const expired = Date.now() - 1000;
+  // Model the database left by crashes before selection and after Slack accepted a send.
+  await pool.query("UPDATE event_jobs SET state='processing',lease_until=$3 WHERE team=$1 AND event_id=$2", [team, processingId, expired]);
+  await pool.query("UPDATE event_jobs SET state='sending',lease_until=$3,slack_ts=NULL,delivery_ms=NULL WHERE team=$1 AND event_id=$2", [team, sendingId, expired]);
+  await recover();
+  const processing = await job(processingId);
+  assert.equal(processing.state, "handoff");
+  assert.equal(processing.outcome, "worker_interrupted");
+  assert.equal(processing.question, null);
+  await helper.reload();
+  const inbox = helper.locator("#inbox summary").filter({ hasText: "worker interrupted" });
+  await inbox.filter({ hasText: "Needs a helper" }).waitFor();
+  passed("An expired processing lease clears queued text and appears as a helper handoff");
+
+  const sending = await job(sendingId);
+  assert.equal(sending.state, "uncertain");
+  assert.equal(sending.outcome, "worker_interrupted");
+  assert.equal(sending.slack_ts, null);
+  assert.equal(sending.passage, deliveredBeforeCrash.passage);
+  await inbox.filter({ hasText: "Delivery uncertain" }).waitFor();
+  assert.equal((await postEvent(sendingId, question, { origin })).status, 200);
+  await recover();
+  assert.equal((await job(sendingId)).state, "uncertain");
+  assert.equal(messages().length, beforeExpired);
+  passed("An expired send intent appears as uncertain and neither scheduler recovery nor Slack duplication resends it");
+
+  const ids = ["EvRecoveryBoundOne", "EvRecoveryBoundTwo", "EvRecoveryBoundThree"];
+  for (const id of ids) await queue(id);
+  const beforeBatch = messages().length;
+  await recover();
+  const states = await Promise.all(ids.map(async (id) => (await job(id)).state));
+  assert.deepEqual(states.sort(), ["queued", "sent", "sent"]);
+  assert.equal(messages().length, beforeBatch + 2);
+  await recover();
+  const finished = await Promise.all(ids.map(job));
+  assert(finished.every((row) => row.state === "sent" && row.question === null));
+  assert.deepEqual(messages().slice(beforeBatch), Array.from({ length: 3 }, () => ({ text: quote2, citation: publicUrl + sourcePath })));
+  passed("One scheduled drain claims only two of three support jobs; the next drain clears the remaining job");
 }
 
 try {
@@ -206,7 +302,7 @@ try {
   await signIn(organizer, users[0]);
   await organizer.getByText("Organizer", { exact: true }).waitFor();
   await configure(organizer, team, supportChannel, "Pocket Arcade");
-  const challenge = await postEvent("", "", undefined, "url_verification");
+  const challenge = await postEvent("", "", { type: "url_verification" });
   assert.equal(challenge.status, 200);
   assert.equal(await challenge.text(), "pocket-fixture-challenge");
   passed("Organizer sign-in, named-workspace setup, and signed Slack URL challenge");
@@ -338,10 +434,10 @@ try {
   await organizer.getByText("Use a separate public casual channel").waitFor();
   await submit(organizer, "Enable fixture chat", { "Public casual channel ID": casualChannel, "Separate fixture chat key": inactiveChatKey }, ["Authorize this channel and separate chat provider"]);
   await organizer.getByText(/Enabled in CCASUAL/).waitFor();
-  assert.equal((await postEvent("EvChatPenguin", "chat: tell me a joke about penguins", casualChannel)).status, 200);
+  assert.equal((await postEvent("EvChatPenguin", "chat: tell me a joke about penguins", { channel: casualChannel })).status, 200);
   assert.equal((await delivered("EvChatPenguin", "event_chat_jobs")).outcome, "chat");
   assert(messages().some((item) => item.text.startsWith("Chat with Pixie\nA tiny penguin") && !item.citation));
-  assert.equal((await postEvent("EvChatRules", "chat: " + prize, casualChannel)).status, 200);
+  assert.equal((await postEvent("EvChatRules", "chat: " + prize, { channel: casualChannel })).status, 200);
   assert.equal((await delivered("EvChatRules", "event_chat_jobs")).outcome, "support_clarification");
   assert(messages().some((item) => item.text === clarification && !item.citation));
   assert.equal((await pool.query("SELECT 1 FROM event_jobs WHERE event_id IN ('EvChatPenguin','EvChatRules')")).rowCount, 0);
@@ -396,6 +492,7 @@ try {
   await screenshot(mobile, "pixie-pocket-arcade-mobile", true);
   assert.deepEqual(pageErrors, []);
   passed("Keyboard navigation, focus, reduced motion, mobile layout and four signed-in browser screenshots");
+  await verifyRecovery(helper, current);
   console.log(`${checks.length}/${checks.length} production smoke scenarios passed in ${Math.round(performance.now() - started)} ms (first signed event ACK ${firstAckMs} ms)`);
 } catch (error) {
   console.error(log.join(""));

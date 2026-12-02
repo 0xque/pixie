@@ -1,32 +1,31 @@
 # Pixie revival plan
 
-Goal: an independent, self-hosted Slack support bot that answers common event questions by quoting a verified source. A new operator supplies their own Slack app credentials and optionally their own OpenRouter key. Development, CI, and demo run with no real tokens. No Hack Club workspace access, real installs, live posting, existing credentials, infrastructure changes, or deployment from this task.
+Pixie is a self-hosted event support bot. WhatsApp Business Cloud API is the first live channel target. Slack remains a separate compatibility mode. The operator supplies their own Meta app and business phone number. Development and CI use synthetic credentials, WhatsApp webhooks and receipts, and fake transports.
 
-## 1. Make a clean install work
+## 1. Clean installation and channel setup
 
-- Audit main, the eight open revival PRs, Docker Compose, Core, Wizard, and test fixtures. Identify dependencies and overlapping changes before porting anything. Do not merge old PRs or deploy.
-- Make one fresh-install path work with a minimal sample event and fake Slack transport. Repair startup, tenant onboarding, health/readiness, database migrations, and core/wizard integration. Remove mandatory Hack Club/Railway assumptions only where verified. Document restart, backup, upgrade, and secret rotation.
-- In the operator wizard, ask for an operator-owned Slack workspace/app and only the credentials their transport needs: bot token and Socket Mode app token, or a signing secret for HTTP events; optional OAuth only if an installation path needs it. Document least-privilege scopes. Mask, store server-side only, redact logs and browser responses, and keep workspace secrets separate. Support rotate/remove. Never request keys in chat or sample fixtures.
+- Start Core and the operator-only Wizard from pinned dependencies and a new database. Provide migrations, health checks, a sample event, and a fixture smoke through both services.
+- Let operators configure an owned WhatsApp Business Account, phone-number ID, webhook verify token, app secret, and access token. Encrypt credentials server-side and return masked fingerprints. Separate owner, helper, and contributor permissions.
+- Verify webhook challenges and signatures, map the signed WABA and phone-number IDs to the configured tenant, and deduplicate incoming messages and delivery receipts. Queue before acknowledging. Respect conversation windows, recipient consent and approved templates. Provide pause controls and a human inbox.
 
-## 2. Build the event knowledge flow
+## 2. Approve event sources
 
-- Start with operator-selected public URLs, local Markdown/text and reviewed FAQs. Give the operator a source list, preview and explicit approve button before anything can answer. Keep a first-run fixture with a genuine unknown question.
-- Restrict web imports to approved public hosts and paths. Respect site rules and rate limits; never use private Slack history or crawl a workspace. Bound requests, content and redirects, and prevent internal-address fetches at each hop. Do not run active security probes. Preserve source URL, heading, retrieval time, content hash and revisions per workspace/event; invalidate caches when a source is changed, retired, unpublished or deleted.
-- Preserve contiguous paragraphs or sections including relevant qualifiers, don't stitch separated lines into a quote or discard adjacent conditions. Add a way to deactivate stale policies. Use the current event only; no cross-tenant fallback, hidden sources or previous questions as authority.
+- Accept operator-selected public URLs, uploaded text/Markdown, and curated FAQ. Bound imports to approved HTTPS hosts, restrict redirects and network addresses, and capture citation URL, title, fetch or upload time, and content hash.
+- Preview and explicitly approve each revision before use. Scope every revision to the workspace and event. Replacing, withdrawing or deleting a source invalidates the relevant quote cache.
+- Use approved current sources only. Preserve contiguous text, heading and conditions. Keep private conversations out of the reference corpus.
 
-## 3. Select a verified quote with OpenRouter
+## 3. Select and deliver exact quotes
 
-- OpenRouter is Pixie's answer selector. It receives a bounded current question and approved excerpts from an explicitly enabled public channel. Its only decision is a candidate ID or `no_match`. A fresh question without an eligible key abstains or routes to a helper.
-- Wizard offers **Add OpenRouter key**. Contributors explicitly authorize their key for their workspace and choose its scope and request budgets. Wizard returns only a masked fingerprint. Key owners can rotate or revoke their own contribution. Store keys encrypted on the server and isolate each pool by instance and workspace.
-- Use only `perplexity/pplx-decider-v1.3:free` on the OpenRouter Decisions API. No paid fallback or key substitution on a rate-limited request. Confirm this exact endpoint enforces data collection denial and ZDR-only (excluding Safety Retention) before enabling live requests. Until then, the live path fails closed and the mock transport exercises the same decision contract.
-- Require an allowed ID, sufficient confidence and margin, no conflicting evidence, and an exact string from the current approved revision. Pixie assembles the Slack-safe original text and citation. Reuse an exact previously verified answer only when its workspace, event, question and revision still match and the route remains authorized. Preserve permissions, tickets, incidents, deduplication and helper handoffs. Measure p50 and p95 for cold and warm paths.
+- Use deterministic commands and retrieval. OpenRouter's free Perplexity Decider selects an allowed passage ID or abstains. Pixie verifies the probabilities, lead, conflicts, revision and exact text before assembling the quote and citation. Use fixed clarification and handoff messages. Event support has no legacy generative intent, drafting, chat, follow-up or summarization stages.
+- Wizard offers **Add OpenRouter key**. Owners of individual keys choose a scope and strict budget and may rotate or revoke keys. Encrypt keys server-side. Scope the pool to the instance and workspace. Rate limits stop the request. A warm cache can serve an exact, authorized quote while the revision and authorization are current.
+- Require evidence that the exact Decisions route enforces data collection denial and ZDR-only (excluding Safety Retention). Use fixture transport while that remains unconfirmed. Keep paid models and key substitution out of the request path.
 
-## 4. Learn from outcomes without logging everything by default
+## 4. Evaluate and review
 
-- Add an opt-in, workspace-scoped evaluation path. By default store only outcome, passage/revision ID, latency and feedback flags where appropriate, no additional raw transcripts. Allow short-retention private review of redacted examples only after the operator opts in with appropriate notice and permissions. Include deletion and export; never train directly on bot responses or import personal data as reusable knowledge.
-- Curators label correct passage, wrong passage, no answer, disagreement and stale evidence. Hold out by source family/question cluster. Compare abstention and selector results on the same held-out fixtures for exact quote, answer precision, abstention, coverage and latency. Include adversarial instructions embedded in text as content, redacted fixtures, and test no network in default CI.
+- Record outcome, latency and passage/revision IDs by default. Keep message content needed for handoff in a separate short-retention, encrypted inbox. Allow operator-consented redacted review with export and deletion. Treat bot replies as outcomes only.
+- Hold out exact, paraphrase, conflict, unsupported, stale, prompt-injection, tenant boundary and rate-limit fixtures. Measure precision, coverage, and p50/p95. Keep provider and delivery measurements separate from the cached path.
 
-## 5. Verify and hand back
+## 5. Verify and publish
 
-- Test the real entry points: fresh install, Wizard connect/rotate/remove (fake credentials), source preview/approval/import/invalidation, mocked Slack events through delivery, no-key handoff, fake-Decider quote, provider unavailable/quota, unknown questions, escaping, and cross-workspace isolation. Run root and Wizard typechecks, formatting, unit/integration suites, support evals, and local Compose smoke where available.
-- Share exact test counts, an install guide, known gaps, and scoped PRs. Push approved work to task branches, open PRs without merging, and do not deploy. Actual Slack installation and live provider testing require a willing workspace owner supplying their own credentials separately. Don't call that verified until it is.
+- Verify pinned installs and migrations, Core/Wizard suites, typechecks, formatting, production build, and a clean fixture smoke from operator login through source approval, cited answer, abstention, handoff and receipts.
+- Document supported HTTPS hosting, access and rollout checks. Publish a scoped branch and draft PR. Live Meta onboarding, delivery and OpenRouter inference require willing operators and a separate verification run.

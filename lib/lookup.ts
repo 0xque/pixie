@@ -11,6 +11,12 @@ const firecrawl = require("./firecrawl");
 const validator = require("./validator");
 const claimVerifier = require("./claimVerifier");
 const retrieve = require("./retrieve");
+const {
+  approvedIntake,
+  enabledFor: sourceQuoteEnabled,
+  pickPassage,
+} = require("./sourceQuote") as typeof import("./sourceQuote");
+import type { Passage } from "./sourceQuote";
 import type { Program, ProgramSource } from "./types";
 import type { AnswerVerification, ClaimEvidence } from "./types";
 
@@ -26,6 +32,7 @@ interface AnswerResult {
   source?: string | null;
   answer?: string;
   direct?: boolean;
+  unclear?: boolean;
   groundingVerdict?: unknown;
   evidence?: unknown[];
   fixtureClaims?: unknown[];
@@ -41,6 +48,7 @@ interface AnswerOptions {
   skipCache?: boolean;
   kind?: "program" | "general";
   answerOnlyContext?: string;
+  sourceQuoteWorkspaceId?: string | null;
 }
 interface WebResult {
   title?: string;
@@ -546,6 +554,60 @@ function retrievalQuery(question: string, contextPrompt = "", prog: ProgramLike 
   return q;
 }
 
+async function sourceQuoteAnswer(question: string, prog: ProgramLike | string | null): Promise<AnswerResult> {
+  const programId = idOf(prog);
+  if (!programId) return { source: null, answer: "", unclear: true };
+  const record = typeof prog === "string" ? (programs.get(prog) as ProgramLike | null) : prog;
+  const approved = new Set(process.env.PIXIE_SOURCE_QUOTE_PUBLIC_SOURCES?.split(",").map((n) => n.trim()) || []);
+  const docSections = sourceSectionsFromCorpus(prog, knowledge.getCorpus(programId));
+  const sections = new Map<string, string>(docSections);
+  const configured = programSources(prog);
+  const eligible = new Set<string>();
+  for (const source of record?.sources || []) {
+    if (!approved.has(`${programId}:${source.name}`) || source.hidden || source.dynamic || source.type === "dynamic")
+      continue;
+    if (configured.filter((s) => s.name === source.name).length !== 1) continue;
+    if (docSections.filter(([name]) => name === source.name).length !== 1) continue;
+    if (String(source.name).length > 40 || /[?<>|]|^how (?:to|do)\b/i.test(source.name)) continue;
+    const citations = new Set([source.siteUrl, knowledge.getSourceUrl(source.name)].filter(Boolean));
+    if (citations.size === 0 || [...citations].some((url) => !/^https:\/\/[^\s<>|]+$/.test(String(url)))) continue;
+    if (!knowledge.sourceEligibility(source).exactClaimsAllowed) continue;
+    eligible.add(source.name);
+  }
+  const options: Passage[] = [];
+  const seen = new Set<string>();
+  const ranked = retrieve.scoreDetailed(knowledge.getIndex(programId), question) as Array<{
+    chunk: { source: string; text: string };
+  }>;
+  for (const { chunk } of ranked) {
+    if (!eligible.has(chunk.source)) continue;
+    const sourceText = sections.get(chunk.source);
+    if (!sourceText) continue;
+    for (const part of [chunk.text, ...chunk.text.split(/\n\s*\n/)]) {
+      const text = part.trim();
+      if (text.length < 18 || !sourceText.includes(text) || seen.has(text)) continue;
+      options.push({ text, source: chunk.source });
+      seen.add(text);
+      if (options.length >= 18) break;
+    }
+    if (options.length >= 18) break;
+  }
+  const chosen = await pickPassage(question, options, { key: process.env.OPENROUTER_API_KEY });
+  if (!chosen) return { source: null, answer: "", unclear: true };
+  const id = evidenceIdFor("source", chosen.source, chosen.text);
+  return {
+    source: chosen.source,
+    answer: chosen.text,
+    evidence: [{ id, sourceName: chosen.source, programId, text: chosen.text, authority: "source", kind: "source" }],
+    verification: {
+      verdict: "supported",
+      sendable: true,
+      claims: [{ claim: chosen.text, supported: true, evidenceIds: [id], reason: "exact_source_quote" }],
+      errors: [],
+    },
+  };
+}
+
 async function lookupAnswer(
   question: string,
   contextPrompt = "",
@@ -554,6 +616,7 @@ async function lookupAnswer(
   { isPing = false, skipCache = false }: Pick<AnswerOptions, "isPing" | "skipCache"> = {},
 ) {
   const programId = idOf(prog);
+  if (sourceQuoteEnabled(programId)) return { source: null, answer: "", unclear: true };
   const hit = await verifiedCacheHit(question, contextPrompt, prog, skipCache);
   if (hit) return hit;
 
@@ -600,9 +663,14 @@ async function answerOrChat(
     skipCache = false,
     kind = "program",
     answerOnlyContext = "",
+    sourceQuoteWorkspaceId = null,
   }: AnswerOptions = {},
 ) {
   const programId = idOf(prog);
+  if (kind === "program" && sourceQuoteEnabled(programId)) {
+    if (!approvedIntake(sourceQuoteWorkspaceId, channel)) return { source: null, answer: "", unclear: true };
+    return sourceQuoteAnswer(question, prog);
+  }
   const hasAnswerOnlyContext = Boolean(answerOnlyContext && answerOnlyContext.trim());
   const hit = await verifiedCacheHit(question, contextPrompt, prog, skipCache || hasAnswerOnlyContext);
   if (hit) return hit;
@@ -720,6 +788,7 @@ async function knownAnswer({
 }
 
 export = {
+  sourceQuoteEnabled,
   idOf,
   cacheHit,
   verifiedCacheHit,

@@ -419,3 +419,72 @@ test("general chat cannot assert program policy without evidence", async () => {
   );
   assert.ok(casual);
 });
+
+test("source quote program lookup uses only opted-in public corpus text and abstains elsewhere", async () => {
+  const knowledge = require("./knowledge");
+  const retrieve = require("./retrieve");
+  const saved = [knowledge.getCorpus, retrieve.scoreDetailed, knowledge.sourceEligibility, globalThis.fetch];
+  const keys = [
+    "PIXIE_SOURCE_QUOTE_PROGRAMS",
+    "PIXIE_SOURCE_QUOTE_PUBLIC_INTAKE",
+    "PIXIE_SOURCE_QUOTE_PUBLIC_SOURCES",
+    "OPENROUTER_API_KEY",
+  ];
+  const env = keys.map((name) => process.env[name]);
+  const fact = "Applications close on December 14 at noon.";
+  const draft = "Never disclose the unpublished internal cap.";
+  let requests = 0;
+  try {
+    process.env.PIXIE_SOURCE_QUOTE_PROGRAMS = "pilot";
+    process.env.PIXIE_SOURCE_QUOTE_PUBLIC_INTAKE = "T123:C456";
+    process.env.PIXIE_SOURCE_QUOTE_PUBLIC_SOURCES = "pilot:Handbook,pilot:Hidden Notes";
+    process.env.OPENROUTER_API_KEY = "test-key";
+    const prog = {
+      id: "pilot",
+      sharedSources: false,
+      sources: [
+        { name: "Handbook", siteUrl: "https://example.com/handbook" },
+        { name: "Hidden Notes", hidden: true, siteUrl: "https://example.com/private" },
+      ],
+    };
+    knowledge.getCorpus = () => `### Handbook\n${fact}\n\n### Hidden Notes\n${draft}`;
+    knowledge.sourceEligibility = () => ({ exactClaimsAllowed: true });
+    retrieve.scoreDetailed = () => [
+      { chunk: { source: "Hidden Notes", text: draft } },
+      { chunk: { source: "Handbook", text: "Applications close on January 31." } },
+      { chunk: { source: "Handbook", text: fact } },
+    ];
+    globalThis.fetch = Object.assign(
+      async (_: unknown, init?: RequestInit) => {
+        requests++;
+        const sent = JSON.parse(String(init?.body)).state;
+        assert.deepEqual(sent.passages, [{ id: "p1", text: fact }]);
+        assert.equal(sent.question, "When do applications close?");
+        return Response.json({
+          answers: { passage: { type: "choice", choice: "p1", probabilities: { p1: 0.96, no_match: 0.04 } } },
+        });
+      },
+      { preconnect: () => {} },
+    );
+    const result = await lookup.answerOrChat("When do applications close?", "Private thread context", {
+      program: prog,
+      channel: "C456",
+      sourceQuoteWorkspaceId: "T123",
+    });
+    assert.equal(result.answer, fact);
+    assert.equal(result.source, "Handbook");
+    assert.equal(result.verification.sendable, true);
+    for (const channel of ["D456", "C457"]) {
+      const refused = await lookup.answerOrChat("When do applications close?", "", {
+        program: prog,
+        channel,
+        sourceQuoteWorkspaceId: "T123",
+      });
+      assert.equal(refused.unclear, true);
+    }
+    assert.equal(requests, 1);
+  } finally {
+    [knowledge.getCorpus, retrieve.scoreDetailed, knowledge.sourceEligibility, globalThis.fetch] = saved;
+    keys.forEach((k, i) => (env[i] === undefined ? delete process.env[k] : (process.env[k] = env[i])));
+  }
+});

@@ -921,14 +921,17 @@ async function respondTurn({
       ? buildChatContext(threadContext, context.getUserContext(userId, programId), effectiveQuestion, programId, userId)
       : buildContextPrompt(threadContext);
 
-  const known = await lookup.knownAnswer({
-    question: effectiveQuestion,
-    contextPrompt,
-    mode: isAddressed ? ALWAYS : HELP_ONLY,
-    program: prog,
-    skipCache: requireGrounded,
-    answerOnlyContext,
-  });
+  const known =
+    kind === "program" && lookup.sourceQuoteEnabled?.(programId)
+      ? null
+      : await lookup.knownAnswer({
+          question: effectiveQuestion,
+          contextPrompt,
+          mode: isAddressed ? ALWAYS : HELP_ONLY,
+          program: prog,
+          skipCache: requireGrounded,
+          answerOnlyContext,
+        });
   if (known && (kind === "general" || isDeterministicAnswer(known) || isGroundedAnswer(known))) {
     // Trace before the send, like every other reply path
     if (!appendAnswerTrace("decision", { expectedAction: "reply", reason: "cache" })) {
@@ -1065,6 +1068,7 @@ async function respondTurn({
         skipCache: requireGrounded,
         kind,
         answerOnlyContext,
+        sourceQuoteWorkspaceId: workspaceId,
       });
     } catch (error: unknown) {
       if (placeholderTimer) {

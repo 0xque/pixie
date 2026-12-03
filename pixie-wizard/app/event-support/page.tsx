@@ -79,7 +79,7 @@ export default async function EventSupportPage({ searchParams }: { searchParams:
     })),
   };
   return <DashboardFrame
-    className="event-shell"
+    className="event-shell [--pixie-art-band:0px] [&_.pixie-night-art]:hidden"
     headerClassName="event-shell-header"
     mainClassName="event-support q-theme"
     mainId="event-content"
@@ -145,6 +145,5 @@ function OperatorSignIn() {
         </ActionForm>
       </Surface>
     </main>
-    <div className="pixie-night-art" aria-hidden="true"><img src="/pixie-night-background.png" alt="" width={1672} height={940} /></div>
   </div>;
 }

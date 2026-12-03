@@ -108,19 +108,7 @@ export function DashboardShell({
         )}
       </aside>
 
-      {/* `min-h-[100dvh]` so a short page still ends at the viewport floor, and
-          the bottom reserve -- the same `--pixie-art-band` the art box is cut
-          to, so the two cannot disagree -- keeps the last panel clear of the
-          horizon. Both collapse to nothing in day theme and below 1024px, where
-          globals.css hides the art. */}
-      <div className="relative z-10 min-h-[100dvh] pb-[var(--pixie-art-band)] lg:pl-[240px]">
-        {/* Pixie's night world: the unedited skyline/water art, anchored to the
-            bottom of this column in its own reserved band, so she reads under
-            the last panel the way the onboarding places her under the preview
-            panel — never through the gap between two of them. */}
-        <div className="pixie-night-art" aria-hidden="true">
-          <img src="/pixie-night-background.png" alt="" width={1672} height={940} />
-        </div>
+      <div className="relative z-10 min-h-[100dvh] lg:pl-[240px]">
 
         <header className="flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-3 border-b border-line bg-ink/80 px-6 py-3 lg:px-10">
           <div className="flex items-center gap-2 text-[12px]">

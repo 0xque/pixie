@@ -41,6 +41,7 @@ export default async function EventSupportPage({ searchParams }: { searchParams:
   // Demo is confined to an explicitly enabled, database-free Vercel Preview.
   // Never create an operator session or query the application database for it.
   const walkthrough = process.env.VERCEL_ENV === "preview" && process.env.PIXIE_REVIEW_WALKTHROUGH === "1" &&
+    process.env.VERCEL_GIT_COMMIT_REF === "review/pixie-dashboard-dec03" &&
     !eventSupportEnabled() && !process.env.PIXIE_EVENT_DATABASE_URL && !process.env.DATABASE_URL;
   if (!eventSupportEnabled() && !walkthrough) notFound();
   const operator = walkthrough ? { team: "TPOCKET", id: "demo-organizer", role: "owner" as const } : await actor();

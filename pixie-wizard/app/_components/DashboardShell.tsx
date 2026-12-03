@@ -13,6 +13,57 @@ import {
   IconCheck,
 } from "./icons";
 
+export function DashboardWordmark({ href }: { href: string }) {
+  return (
+    <Link href={href} className="flex items-start gap-2 font-display text-[24px] leading-none text-text">
+      pixie
+      <span className="pixie-mark-bg mt-[5px] size-[7px] shrink-0" aria-hidden="true" />
+    </Link>
+  );
+}
+
+export function DashboardFrame({
+  sidebar,
+  sidebarFooter,
+  header,
+  children,
+  className,
+  headerClassName,
+  mainClassName,
+  mainId,
+}: {
+  sidebar: React.ReactNode;
+  sidebarFooter?: React.ReactNode;
+  header: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+  headerClassName?: string;
+  mainClassName?: string;
+  mainId?: string;
+}) {
+  return (
+    <div className={`pixie-night min-h-screen bg-ink text-text ${className ?? ""}`}>
+      {mainId && <a href={`#${mainId}`} className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:bg-ink focus:p-3">Skip to content</a>}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[240px] flex-col border-r border-line bg-ink px-3 py-5 lg:flex">
+        <div className="pixie-nav-scroll min-h-0 flex-1 overflow-y-auto">{sidebar}</div>
+        {sidebarFooter}
+      </aside>
+      {/* The art and the content reserve share the same band so panels stay clear of the skyline. */}
+      <div className="relative z-10 min-h-[100dvh] pb-[var(--pixie-art-band)] lg:pl-[240px]">
+        <div className="pixie-night-art" aria-hidden="true">
+          <img src="/pixie-night-background.png" alt="" width={1672} height={940} />
+        </div>
+        <header className={`flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-3 border-b border-line bg-ink/80 px-6 py-3 lg:px-10 ${headerClassName ?? ""}`}>
+          {header}
+        </header>
+        <main id={mainId} tabIndex={mainId ? -1 : undefined} className={`relative mx-auto max-w-[1440px] px-6 py-9 lg:px-10 ${mainClassName ?? ""}`}>
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
+
 export function DashboardShell({
   children,
   programId,
@@ -42,16 +93,9 @@ export function DashboardShell({
 }) {
   const homeHref = programId ? `/programs/${programId}` : "/overview";
   return (
-    <div className="pixie-night min-h-screen bg-ink text-text">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[240px] flex-col border-r border-line bg-ink px-3 py-5 lg:flex">
-        <div className="pixie-nav-scroll min-h-0 flex-1 overflow-y-auto">
-          <Link
-            href={homeHref}
-            className="flex items-start gap-2 font-display text-[24px] leading-none text-text"
-          >
-            pixie
-            <span className="pixie-mark-bg mt-[5px] size-[7px] shrink-0" aria-hidden="true" />
-          </Link>
+    <DashboardFrame
+      sidebar={<>
+          <DashboardWordmark href={homeHref} />
 
           {showWorkspaceNav && (
             <>
@@ -73,8 +117,8 @@ export function DashboardShell({
               <ProgramNav programId={programId} />
             </>
           )}
-        </div>
-
+      </>}
+      sidebarFooter={<>
         <Link
           href={programId ? `/programs/${programId}/knowledge` : "/programs"}
           className="pixie-button pixie-button-quiet pixie-button-sm mt-6 w-full shrink-0 justify-start"
@@ -106,23 +150,8 @@ export function DashboardShell({
             </button>
           </form>
         )}
-      </aside>
-
-      {/* `min-h-[100dvh]` so a short page still ends at the viewport floor, and
-          the bottom reserve -- the same `--pixie-art-band` the art box is cut
-          to, so the two cannot disagree -- keeps the last panel clear of the
-          horizon. Both collapse to nothing in day theme and below 1024px, where
-          globals.css hides the art. */}
-      <div className="relative z-10 min-h-[100dvh] pb-[var(--pixie-art-band)] lg:pl-[240px]">
-        {/* Pixie's night world: the unedited skyline/water art, anchored to the
-            bottom of this column in its own reserved band, so she reads under
-            the last panel the way the onboarding places her under the preview
-            panel — never through the gap between two of them. */}
-        <div className="pixie-night-art" aria-hidden="true">
-          <img src="/pixie-night-background.png" alt="" width={1672} height={940} />
-        </div>
-
-        <header className="flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-3 border-b border-line bg-ink/80 px-6 py-3 lg:px-10">
+      </>}
+      header={<>
           <div className="flex items-center gap-2 text-[12px]">
             <Link href={homeHref} className="text-text transition-colors hover:text-brand">pixie</Link>
             <span className="text-line-strong" aria-hidden="true">/</span>
@@ -158,17 +187,17 @@ export function DashboardShell({
             )}
           </div>
           {programId && <MobileProgramNav programId={programId} />}
-        </header>
-        <main className="relative mx-auto max-w-[1440px] px-6 py-9 lg:px-10">{children}</main>
-      </div>
-    </div>
+      </>}
+    >
+      {children}
+    </DashboardFrame>
   );
 }
 
 // Eyebrow / section label: 11px uppercase, wide tracking, muted, always led by
 // the 6px square lime marker. The one label style in the product — the sidebar
 // section names, page eyebrows and section titles all use this.
-function Eyebrow({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+export function Eyebrow({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
     <p className={`pixie-eyebrow flex items-center gap-2 text-text-muted ${className}`}>
       <span className="pixie-mark" aria-hidden="true" />

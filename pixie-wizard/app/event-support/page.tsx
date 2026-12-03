@@ -6,6 +6,10 @@ import { eventSupportEnabled, previewFixtures } from "@/lib/event-support/config
 import { chatReady } from "@/lib/event-support/chat";
 import { logout } from "./actions";
 import { ActionForm } from "./form";
+import { DashboardFrame, DashboardWordmark, Eyebrow, PageHeader } from "../_components/DashboardShell";
+import { EventSupportNav, type EventSection } from "../_components/SidebarNav";
+import { ThemeToggle } from "../_components/ThemeToggle";
+import { IconExit } from "../_components/icons";
 import { Button, Checkbox, Empty, Select, Stat, Status, Surface, TextField } from "@/components/querencia/Primitives";
 import "@/components/querencia/tokens.css";
 import "./event-support.css";
@@ -68,23 +72,61 @@ export default async function EventSupportPage() {
   ]);
   const slack = workspace?.rows[0];
   const key = contributed.rows[0];
-  return <main className="event-support q-theme">
-    <header className="event-masthead">
-      <div><p className="event-identity">{team} <Status>{roles[role]}</Status>{fixture && <Status kind="warning">Fixture mode</Status>}</p>
-        <h1>Pixie Event Support</h1></div>
-      <form action={logout}><Button type="submit" variant="ghost">Sign out</Button></form>
-    </header>
-    <nav className="event-nav" aria-label="Event support dashboard">
-      {owner && <a href="#sources">Sources</a>}
-      {canReview && <a href="#preview">Preview</a>}
-      {canReview && <a href="#inbox">Inbox</a>}
-      <a href="#keys">Keys</a>
-      {owner && <a href="#settings">Settings</a>}
-    </nav>
+  const hasIncidentsSection = canReview && events.rows.length > 0;
+  const context = events.rows.length === 1 ? events.rows[0].name : team;
+  const sections: EventSection[] = [
+    ...(owner ? ["sources" as const] : []),
+    ...(canReview ? ["preview", "inbox"] as const : []),
+    ...(hasIncidentsSection ? ["incidents" as const] : []),
+    "keys",
+    ...(owner ? ["settings" as const] : []),
+  ];
+  return <DashboardFrame
+    className="event-shell"
+    headerClassName="event-shell-header"
+    mainClassName="event-support q-theme"
+    mainId="event-content"
+    sidebar={<>
+      <DashboardWordmark href="/event-support" />
+      <div className="mt-8 flex items-center gap-2 pl-1 text-[13px]">
+        <span className="grid size-5 shrink-0 place-items-center rounded-[2px] bg-lime/15 font-display text-[10px] leading-none text-lime" aria-hidden="true">
+          {context.slice(0, 2).toUpperCase()}
+        </span>
+        <span className="truncate text-text">{context}</span>
+      </div>
+      <Eyebrow className="mt-5">Event support</Eyebrow>
+      <EventSupportNav sections={sections} />
+    </>}
+    sidebarFooter={<form action={logout} className="event-session mt-4 shrink-0 border-t border-line pt-4">
+      <Button type="submit" variant="ghost" aria-label="Sign out" className="w-full">
+        <span className="grid size-7 shrink-0 place-items-center rounded-[2px] bg-lime text-[13px] font-semibold text-lime-ink" aria-hidden="true">{id.slice(0, 1).toUpperCase()}</span>
+        <span className="min-w-0 flex-1 text-left"><span className="block truncate text-[13px]">{id}</span>
+          <span className="block truncate text-[12px] text-text-muted">{team}</span></span>
+        <IconExit size={16} className="shrink-0 text-text-muted" />
+      </Button>
+    </form>}
+    header={<>
+      <div className="flex min-w-0 items-center gap-2 text-[12px]">
+        <a href="/event-support" className="text-text transition-colors hover:text-brand">pixie</a>
+        <span className="text-line-strong" aria-hidden="true">/</span>
+        <span className="truncate text-text-muted">{context}</span>
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <ThemeToggle />
+        <form action={logout} className="event-session lg:hidden">
+          <Button type="submit" variant="ghost" aria-label="Sign out" title="Sign out"><IconExit size={16} /></Button>
+        </form>
+      </div>
+      <EventSupportNav sections={sections} mobile />
+    </>}
+  >
+    <PageHeader title="Event Support" actions={<div className="event-identity">
+      <Status>{roles[role]}</Status>{fixture && <Status kind="warning">Fixture mode</Status>}
+    </div>} />
 
     {canReview && <div className="event-workbench">
-      {owner && <section id="sources" aria-labelledby="sources-title">
-        <h2 id="sources-title">Sources</h2>
+      {owner && <section id="sources" aria-labelledby="sources-title" tabIndex={-1}>
+        <h2 id="sources-title">Knowledge</h2>
         {!events.rows.length && <Empty title="No events yet" description="Connect your Slack app and create an event in Settings." />}
         <div className="event-grid">
           {events.rows.map((event) => <Surface key={event.event} title={event.name} description={event.channel} actions={<Status kind={event.active ? "success" : "warning"}>{event.active ? "Active" : "Paused"}</Status>}>
@@ -116,7 +158,7 @@ export default async function EventSupportPage() {
         </div>
       </section>}
 
-      <section id="preview" aria-labelledby="preview-title">
+      <section id="preview" aria-labelledby="preview-title" tabIndex={-1}>
         <h2 id="preview-title">Preview</h2>
         {!events.rows.length && <Empty title="No events to preview" />}
         <div className="event-grid">
@@ -127,8 +169,8 @@ export default async function EventSupportPage() {
       </section>
     </div>}
 
-    {canReview && <section id="inbox" aria-labelledby="inbox-title">
-      <h2 id="inbox-title">Inbox</h2>
+    {canReview && <section id="inbox" aria-labelledby="inbox-title" tabIndex={-1}>
+      <h2 id="inbox-title">Helper inbox</h2>
       <div className="event-grid">
         <Surface title="Recent support activity" description="Review a decision or open its Slack thread to take over." actions={<a href="/api/event-support/reviews">Export reviews</a>}>
           {jobs?.rows.length ? <div className="event-disclosures">{jobs.rows.map((job) => <details key={job.event_id}>
@@ -151,7 +193,16 @@ export default async function EventSupportPage() {
       </div>
     </section>}
 
-    <section id="keys" aria-labelledby="keys-title">
+    {hasIncidentsSection && <section id="incidents" aria-labelledby="incidents-title" tabIndex={-1}>
+      <h2 id="incidents-title">Incidents</h2>
+      <div className="event-grid">{events.rows.map((event) => <Surface key={event.event} title={event.name}>
+        <p>{incidents?.rows.find((row) => row.event === event.event)?.message || "No active incident"}</p>
+        <ActionForm action="incident-save" label="Set incident notice">{hidden("event", event.event)}{field("message", "Public incident notice")}</ActionForm>
+        <ActionForm action="incident-clear" label="Clear incident">{hidden("event", event.event)}</ActionForm>
+      </Surface>)}</div>
+    </section>}
+
+    <section id="keys" aria-labelledby="keys-title" tabIndex={-1}>
       <h2 id="keys-title">Keys</h2>
       <div className="event-grid">
         <Surface title="OpenRouter contribution" description={fixture ? "The selector is using the fixture transport." : "Live selection is paused pending verification of provider privacy controls."}>
@@ -167,7 +218,7 @@ export default async function EventSupportPage() {
       </div>
     </section>
 
-    {owner && <section id="settings" aria-labelledby="settings-title">
+    {owner && <section id="settings" aria-labelledby="settings-title" tabIndex={-1}>
       <h2 id="settings-title">Settings</h2>
       <div className="event-grid">
         <Surface title="Slack connection">
@@ -195,16 +246,8 @@ export default async function EventSupportPage() {
         </Surface>
       </div>
     </section>}
-    {canReview && events.rows.length > 0 && <section aria-labelledby="incidents-title">
-      <h2 id="incidents-title">Incidents</h2>
-      <div className="event-grid">{events.rows.map((event) => <Surface key={event.event} title={event.name}>
-        <p>{incidents?.rows.find((row) => row.event === event.event)?.message || "No active incident"}</p>
-        <ActionForm action="incident-save" label="Set incident notice">{hidden("event", event.event)}{field("message", "Public incident notice")}</ActionForm>
-        <ActionForm action="incident-clear" label="Clear incident">{hidden("event", event.event)}</ActionForm>
-      </Surface>)}</div>
-    </section>}
     <footer><a href="https://github.com/0xque/pixie/tree/feat/verified-source-revival-dec02">Pixie Wizard source code</a> · <a href="https://github.com/0xque/design/tree/2b348bcc8d2e4ac0ae4100c46f3defffdb64e1ef">Querencia components and license</a></footer>
-  </main>;
+  </DashboardFrame>;
 }
 
 function EventForm({ event }: { event?: EventRow }) {

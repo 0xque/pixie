@@ -40,19 +40,43 @@
 }
 
 .event-support.event-sign-in { max-width: 34rem; }
-.event-support h1 {
+.event-sign-in h1 {
   font: 650 var(--font-size-display)/1.14 var(--font-display, system-ui);
-  margin: .45rem 0 0;
+  margin: .45rem 0 1rem;
 }
 .event-support h2 { font: 650 1.3rem/1.3 var(--font-family-sans); margin: 0 0 .85rem; }
-.event-masthead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
 .event-identity { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; font-family: var(--font-family-mono); }
-.event-sign-in h1 { margin-bottom: 1rem; }
-.event-nav { display: flex; flex-wrap: wrap; gap: .25rem 1.15rem; margin: 1.2rem 0 1.6rem; border-block: 1px solid var(--color-border-default); }
-.event-nav a { display: inline-flex; align-items: center; min-height: 2.75rem; text-decoration: none; font-weight: 600; }
-.event-nav a:hover { text-decoration: underline; text-underline-offset: .3em; }
+.event-shell .event-support.q-theme { max-width: 90rem; padding: 2.25rem 1.5rem 3rem; }
+.event-shell .event-shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  row-gap: .375rem;
+  padding-block: .5rem;
+  background-color: var(--color-ink);
+}
+.event-shell .event-session .q-button { color: var(--color-text); }
+.event-shell .event-session .q-button:hover { background: var(--color-panel-2); color: var(--color-text); }
+.event-shell :is(aside, .event-shell-header) :focus-visible {
+  outline: 2px solid var(--color-mark);
+  outline-offset: -2px;
+}
+.event-shell .event-mobile-nav {
+  display: grid;
+  width: 100%;
+  gap: .25rem .75rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.event-mobile-nav a { padding-block: .4rem; }
+.event-mobile-nav a:hover { color: var(--color-text); }
 .event-support > section, .event-workbench { margin-top: 1.5rem; }
-.event-support section[id] { min-width: 0; scroll-margin-top: 1rem; }
+.event-shell :is(main, section)[id] { min-width: 0; scroll-margin-top: 10rem; }
+@media (min-width: 64rem) {
+  .event-shell .event-support.q-theme { padding-inline: 2.5rem; }
+  .event-shell .event-shell-header { position: relative; z-index: auto; row-gap: .75rem; padding-block: .75rem; }
+  .event-shell .event-mobile-nav { display: none; }
+  .event-shell :is(main, section)[id] { scroll-margin-top: 1rem; }
+}
 .event-workbench, .event-grid {
   display: grid;
   gap: 1rem;
@@ -108,5 +132,6 @@
 .event-support :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
 .event-support footer { margin-top: 2rem; font-size: .8rem; color: var(--color-text-secondary); }
 @media (prefers-reduced-motion: reduce) {
-  .event-support *, .event-support *::before, .event-support *::after { animation: none !important; transition: none !important; }
+  .event-support *, .event-support *::before, .event-support *::after,
+  .event-shell *, .event-shell *::before, .event-shell *::after { animation: none !important; transition: none !important; }
 }

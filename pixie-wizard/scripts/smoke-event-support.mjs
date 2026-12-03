@@ -99,6 +99,17 @@ function form(page, name) {
   return page.getByRole("form", { name, exact: true });
 }
 
+const navigation = (page) => page.getByRole("navigation", { name: "Event support dashboard" });
+
+async function linksFor(page) {
+  return navigation(page).getByRole("link").evaluateAll((links) => links.map((link) => [link.textContent.trim(), link.getAttribute("href")]));
+}
+
+async function currentSection(page, section) {
+  await navigation(page).locator(`a[href="#${section}"][aria-current="location"]`).waitFor();
+  assert.equal(await navigation(page).locator('[aria-current="location"]').count(), 1);
+}
+
 async function submit(page, label, inputs, checks = []) {
   const target = form(page, label);
   for (const [name, value] of Object.entries(inputs)) await target.getByLabel(name, { exact: true }).fill(value);
@@ -175,6 +186,8 @@ async function preview(page, text, status) {
 
 async function screenshot(page, name, fullPage) {
   await page.evaluate(() => document.fonts.ready);
+  assert(await page.evaluate(() => [...document.fonts].some((font) => font.family === "Inter" && font.status === "loaded")),
+    "Pixie body font did not load");
   await page.screenshot({ path: join(output, name + ".png"), fullPage, animations: "disabled" });
 }
 
@@ -443,6 +456,9 @@ try {
   await organizer.getByText("Sign-in failed.").waitFor();
   await signIn(organizer, users[0]);
   await organizer.getByText("Organizer", { exact: true }).waitFor();
+  const legacy = await organizer.request.get("/overview", { maxRedirects: 0 });
+  assert.equal(legacy.status(), 307);
+  assert.equal(new URL(legacy.headers().location, base).pathname, "/");
   await configure(organizer, team, supportChannel, "Pocket Arcade");
   const challenge = await postEvent("", "", { type: "url_verification" });
   assert.equal(challenge.status, 200);
@@ -458,10 +474,9 @@ try {
   const key = "sk-or-fixture-pocket-member";
   const member = await (await context()).newPage();
   await signIn(member, users[2]);
-  assert.equal(await member.getByRole("link", { name: "Sources", exact: true }).count(), 0);
-  assert.equal(await member.getByRole("link", { name: "Inbox", exact: true }).count(), 0);
-  assert.equal(await member.getByRole("link", { name: "Preview", exact: true }).count(), 0);
-  assert.equal(await member.getByRole("link", { name: "Settings", exact: true }).count(), 0);
+  assert.deepEqual(await linksFor(member), [["Keys", "#keys"]]);
+  await currentSection(member, "keys");
+  assert.equal(await member.locator("#sources, #inbox, #preview, #settings, #incidents").count(), 0);
   assert.equal((await member.request.get("/api/event-support/reviews")).status(), 403);
   await submit(member, "Add OpenRouter key", { "OpenRouter key": key });
   await member.getByText("Set a daily budget and authorize the chosen event").waitFor();
@@ -539,6 +554,13 @@ try {
 
   const helper = await (await context()).newPage();
   await signIn(helper, users[1]);
+  assert.deepEqual(await linksFor(helper), [
+    ["Preview", "#preview"], ["Helpers", "#inbox"], ["Incidents", "#incidents"], ["Keys", "#keys"],
+  ]);
+  await currentSection(helper, "preview");
+  await navigation(helper).getByRole("link", { name: "Helpers", exact: true }).click();
+  await currentSection(helper, "inbox");
+  await helper.getByRole("heading", { name: "Helper inbox", exact: true }).waitFor();
   const helperJob = helper.locator("#inbox summary").filter({ hasText: "Needs a helper" });
   await helperJob.click();
   const review = helperJob.locator("..").getByRole("form", { name: "Save review" });
@@ -586,21 +608,37 @@ try {
   passed("Separate casual channel generates fixture chat and redirects the rule question without inventing a prize");
 
   await organizer.reload();
+  const ownerLinks = [
+    ["Knowledge", "#sources"], ["Preview", "#preview"], ["Helpers", "#inbox"],
+    ["Incidents", "#incidents"], ["Keys", "#keys"], ["Settings", "#settings"],
+  ];
+  assert.deepEqual(await linksFor(organizer), ownerLinks);
+  await currentSection(organizer, "sources");
   await organizer.keyboard.press("Tab");
-  const focusedButton = organizer.getByRole("button", { name: "Sign out" });
-  assert(await focusedButton.evaluate((el) => el === document.activeElement && getComputedStyle(el).outlineStyle === "solid"));
+  assert(await organizer.getByRole("link", { name: "Skip to content" }).evaluate((el) => el === document.activeElement));
   await organizer.keyboard.press("Tab");
-  const sourcesLink = organizer.getByRole("link", { name: "Sources", exact: true });
-  assert(await sourcesLink.evaluate((el) => el === document.activeElement));
+  await organizer.keyboard.press("Tab");
+  const sourcesLink = navigation(organizer).getByRole("link", { name: "Knowledge", exact: true });
+  assert(await sourcesLink.evaluate((el) => el === document.activeElement && getComputedStyle(el).outlineStyle === "solid"));
   await organizer.keyboard.press("Enter");
   assert.equal(new URL(organizer.url()).hash, "#sources");
+  assert.equal(await organizer.evaluate(() => document.activeElement.id), "sources");
+  await navigation(organizer).getByRole("link", { name: "Settings", exact: true }).click();
+  await currentSection(organizer, "settings");
+  assert.equal(await organizer.evaluate(() => document.activeElement.id), "settings");
+  assert(await organizer.locator(".event-shell aside").evaluate((el) =>
+    getComputedStyle(el).position === "fixed" && el.getBoundingClientRect().top === 0 && window.scrollY > 100));
+  await organizer.evaluate(() => history.back());
+  await currentSection(organizer, "sources");
+  await organizer.reload();
+  await currentSection(organizer, "sources");
   const approvedSummary = organizer.locator("#sources summary").filter({ hasText: "revision 2" });
   await approvedSummary.focus();
   await organizer.keyboard.press("Enter");
   assert(await approvedSummary.locator("..").evaluate((el) => el.open));
   await organizer.keyboard.press("Enter");
   assert.equal(await approvedSummary.locator("..").evaluate((el) => el.open), false);
-  assert.deepEqual(await focusedButton.evaluate((el) => [
+  assert.deepEqual(await sourcesLink.evaluate((el) => [
     matchMedia("(prefers-reduced-motion: reduce)").matches, getComputedStyle(el).transitionDuration,
   ]), [true, "0s"]);
   assert.equal(await organizer.locator(".q-surface").count() > 0, true);
@@ -615,6 +653,8 @@ try {
   const handoffPreview = await preview(organizer, prize, "Would hand off");
   await handoffPreview.getByText(prize, { exact: true }).waitFor();
   await handoffPreview.getByText(handoff, { exact: true }).waitFor();
+  await navigation(organizer).getByRole("link", { name: "Helpers", exact: true }).click();
+  await currentSection(organizer, "inbox");
   const reviewedHandoff = organizer.locator("#inbox summary").filter({ hasText: "Needs a helper" });
   await reviewedHandoff.click();
   await reviewedHandoff.locator("..").getByText(/Fixture Slack thread/).waitFor();
@@ -623,17 +663,28 @@ try {
 
   const mobile = await (await context({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })).newPage();
   await signIn(mobile, users[0]);
+  assert.deepEqual(await linksFor(mobile), ownerLinks);
+  assert.equal(await mobile.locator(".event-shell aside").isVisible(), false);
+  await navigation(mobile).getByRole("link", { name: "Helpers", exact: true }).tap();
+  await currentSection(mobile, "inbox");
+  assert(await mobile.locator("#inbox").evaluate((el) => {
+    const header = document.querySelector(".event-shell-header");
+    return header.getBoundingClientRect().top === 0 && el.getBoundingClientRect().top >= header.getBoundingClientRect().bottom;
+  }));
+  await navigation(mobile).getByRole("link", { name: "Preview", exact: true }).tap();
+  await currentSection(mobile, "preview");
   const mobileQuote = await preview(mobile, question, "Verified source quote");
   assert.equal(await mobileQuote.locator("blockquote").textContent(), quote2);
   const size = await mobile.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
   assert.deepEqual(size, { viewport: 390, document: 390 });
   await mobile.setViewportSize({ width: 320, height: 680 });
   assert.deepEqual(await mobile.evaluate(() => [innerWidth, document.documentElement.scrollWidth]), [320, 320]);
+  assert(await navigation(mobile).getByRole("link", { name: "Settings", exact: true }).isVisible());
   await mobile.setViewportSize({ width: 390, height: 844 });
   await mobile.evaluate(() => window.scrollTo(0, 0));
   await screenshot(mobile, "pixie-pocket-arcade-mobile", true);
   assert.deepEqual(pageErrors, []);
-  passed("Keyboard navigation, focus, reduced motion, mobile layout and four signed-in browser screenshots");
+  passed("Pixie sidebar role gating, keyboard focus, active fragments and history, persistent desktop and compact mobile navigation, reduced motion and licensed controls");
   await verifyRecovery(helper, current);
   await verifyBroker(current);
   console.log(`${checks.length}/${checks.length} production smoke scenarios passed in ${Math.round(performance.now() - started)} ms (first signed event ACK ${firstAckMs} ms)`);

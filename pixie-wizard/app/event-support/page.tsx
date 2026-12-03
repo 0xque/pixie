@@ -10,13 +10,28 @@ import { DashboardFrame, DashboardWordmark, Eyebrow, PageHeader } from "../_comp
 import { EventSupportNav, type EventSection } from "../_components/SidebarNav";
 import { ThemeToggle } from "../_components/ThemeToggle";
 import { IconExit } from "../_components/icons";
-import { Button, Checkbox, Empty, Select, Stat, Status, Surface, TextField } from "@/components/querencia/Primitives";
+import { Button, Checkbox, Empty, Select, Status, Surface, TextField } from "@/components/querencia/Primitives";
 import "@/components/querencia/tokens.css";
 import "./event-support.css";
 
 export const dynamic = "force-dynamic";
 
 type EventRow = { event: string; name: string; channel: string; active: boolean; review_days: number };
+type InboxJob = {
+  name: string;
+  event: string;
+  event_id: string;
+  state: "sent" | "handoff" | "uncertain";
+  thread: string;
+  outcome: string | null;
+  revision: string | null;
+  passage: string | null;
+  channel: string;
+  label: string | null;
+  source_status: string | null;
+};
+type DecisionStats = { outcome: string; total: number; p50: number | null; p95: number | null };
+
 const hidden = (name: string, value: string) => <input type="hidden" name={name} value={value} />;
 const field = (name: string, label: string, value?: string, type = "text") =>
   <TextField label={label} name={name} type={type} defaultValue={value} autoComplete={type === "password" ? "new-password" : "off"} required />;
@@ -61,13 +76,13 @@ export default async function EventSupportPage() {
     canReview ? query<{ event: string; revisions: string }>(
       "SELECT event, string_agg(revision::text, ',' ORDER BY revision) AS revisions FROM event_sources WHERE team=$1 AND status='approved' GROUP BY event", [team],
     ) : null,
-    canReview ? query(`SELECT c.name,j.event,j.event_id,j.state,j.thread,j.outcome,j.revision,j.passage,j.channel,r.label,
+    canReview ? query<InboxJob>(`SELECT c.name,j.event,j.event_id,j.state,j.thread,j.outcome,j.revision,j.passage,j.channel,r.label,
       s.status AS source_status FROM event_jobs j JOIN event_channels c USING(team,event)
       LEFT JOIN event_reviews r ON r.team=j.team AND r.event_id=j.event_id AND r.expires_at>$2
       LEFT JOIN event_sources s ON s.team=j.team AND s.event=j.event AND s.revision=j.revision
       WHERE j.team=$1 AND j.state IN ('sent','handoff','uncertain') ORDER BY j.created_at DESC LIMIT 30`, [team, Date.now()]) : null,
     canReview ? query("SELECT event,message FROM event_incidents WHERE team=$1", [team]) : null,
-    canReview ? query(`SELECT outcome,count(*)::int AS total, percentile_disc(0.5) WITHIN GROUP(ORDER BY latency_ms) AS p50,
+    canReview ? query<DecisionStats>(`SELECT outcome,count(*)::int AS total, percentile_disc(0.5) WITHIN GROUP(ORDER BY latency_ms) AS p50,
       percentile_disc(0.95) WITHIN GROUP(ORDER BY latency_ms) AS p95 FROM event_jobs WHERE team=$1 AND outcome IS NOT NULL GROUP BY outcome ORDER BY outcome`, [team]) : null,
   ]);
   const slack = workspace?.rows[0];
@@ -76,7 +91,7 @@ export default async function EventSupportPage() {
   const context = events.rows.length === 1 ? events.rows[0].name : team;
   const sections: EventSection[] = [
     ...(owner ? ["sources" as const] : []),
-    ...(canReview ? ["preview", "inbox"] as const : []),
+    ...(canReview ? ["inbox", "preview"] as const : []),
     ...(hasIncidentsSection ? ["incidents" as const] : []),
     "keys",
     ...(owner ? ["settings" as const] : []),
@@ -125,73 +140,66 @@ export default async function EventSupportPage() {
     </div>} />
 
     {canReview && <div className="event-workbench">
-      {owner && <section id="sources" aria-labelledby="sources-title" tabIndex={-1}>
-        <h2 id="sources-title">Knowledge</h2>
-        {!events.rows.length && <Empty title="No events yet" description="Connect your Slack app and create an event in Settings." />}
-        <div className="event-grid">
-          {events.rows.map((event) => <Surface key={event.event} title={event.name} description={event.channel} actions={<Status kind={event.active ? "success" : "warning"}>{event.active ? "Active" : "Paused"}</Status>}>
-            <div className="event-disclosures">
-              {docs?.rows.filter((row) => row.event === event.event).map((row) => <details key={row.revision}>
-                <summary><span>{row.title}</span><Status kind={row.status === "approved" ? "success" : "info"}>{row.status}</Status></summary>
-                <p>{row.source} · {row.kind} · {new Date(Number(row.created_at)).toISOString()}</p>
-                {row.url && <p>{row.url}</p>}<p>SHA-256 <code>{row.content_hash}</code></p><pre>{row.content}</pre>
-                {row.status === "draft" && <ActionForm action="source-approve" label="Approve public revision">{hidden("event", event.event)}{hidden("revision", row.revision)}{check("public", "Publish this reviewed text as a cited source")}</ActionForm>}
-                {row.status === "approved" && <ActionForm action="source-retire" label="Withdraw revision">{hidden("event", event.event)}{hidden("revision", row.revision)}</ActionForm>}
-                <ActionForm action="source-delete" label="Delete revision">{hidden("event", event.event)}{hidden("revision", row.revision)}</ActionForm>
-              </details>)}
-              <details><summary>Add source revision</summary>
-                <ActionForm action="source-add" label="Save draft source">
-                  {hidden("event", event.event)}{field("source", "Source slug")}{field("title", "Source title")}
-                <Select name="kind" label="Source type" options={[
-                  { value: "text", label: "Text or Markdown" },
-                  { value: "faq", label: "Curated FAQ" },
-                  ...(!previewFixtures() ? [{ value: "url", label: "Public HTTPS URL" }] : []),
-                ]} />
-                {!previewFixtures() && <label className="event-field">Public source URL<input name="url" type="url" /></label>}
-                  <label className="event-field">Upload text or Markdown<input name="file" type="file" accept=".txt,.md,.markdown" /></label>
-                  <label className="event-field">Source text<textarea name="content" rows={6} aria-describedby={"faq-" + event.event} /></label>
-                  <p id={"faq-" + event.event}>For FAQ entries, use Q: and A: lines followed by a blank line.</p>
-                </ActionForm>
-              </details>
-            </div>
-          </Surface>)}
-        </div>
-      </section>}
-
-      <section id="preview" aria-labelledby="preview-title" tabIndex={-1}>
-        <h2 id="preview-title">Preview</h2>
-        {!events.rows.length && <Empty title="No events to preview" />}
-        <div className="event-grid">
-          {events.rows.map((event) => <Surface key={event.event} title={event.name} description="See the exact quote or handoff for a question.">
-            <ActionForm key={revisions?.rows.find((row) => row.event === event.event)?.revisions} action="preview" label="Check question">{hidden("event", event.event)}{field("question", "Event support question")}</ActionForm>
-          </Surface>)}
-        </div>
-      </section>
-    </div>}
-
-    {canReview && <section id="inbox" aria-labelledby="inbox-title" tabIndex={-1}>
-      <h2 id="inbox-title">Helper inbox</h2>
-      <div className="event-grid">
-        <Surface title="Recent support activity" description="Review a decision or open its Slack thread to take over." actions={<a href="/api/event-support/reviews">Export reviews</a>}>
-          {jobs?.rows.length ? <div className="event-disclosures">{jobs.rows.map((job) => <details key={job.event_id}>
-            <summary><span>{job.name} <small>{outcomeLabel(job.outcome ?? job.state)}</small></span><Status kind={job.state === "sent" ? "success" : "warning"}>{job.label === "resolved" ? "Resolved" : job.state === "handoff" ? "Needs a helper" : job.state === "uncertain" ? "Delivery uncertain" : "Sent"}</Status></summary>
-            {fixture ? <p>Fixture Slack thread <code>{job.channel} · {job.thread}</code></p> :
-              <p><a href={"https://app.slack.com/archives/" + job.channel + "/p" + job.thread.replace(".", "")}>Open Slack thread</a></p>}
-            {job.revision && <p>{job.source_status === "approved" && <><a href={`/api/event-support/source/${team}/${job.event}/${job.revision}`}>Source snapshot</a> · </>}Revision <code>{job.revision}</code> · Passage <code>{job.passage}</code></p>}
-            <ActionForm action="review-save" label="Save review">
-              {hidden("event", job.event)}{hidden("job", job.event_id)}
-              <Select label="Review label" name="label" defaultValue={job.label ?? "correct"} options={["correct", "wrong", "unsupported", "conflict", "stale", "resolved"].map((label) => ({ value: label, label }))} />
-              <label className="event-field">Optional redacted example<textarea name="example" /></label>
-              {check("consent", "Save this redacted example under the event retention policy")}
-            </ActionForm>
-            {job.label && <ActionForm action="review-delete" label="Delete review">{hidden("event", job.event)}{hidden("job", job.event_id)}</ActionForm>}
-          </details>)}</div> : <Empty title="No support activity yet" />}
-        </Surface>
-        <Surface title="Decision latency">
-          {statistics?.rows.length ? <div className="event-stats">{statistics.rows.map((row) => <Stat key={row.outcome} label={outcomeLabel(row.outcome)} value={String(row.total)} note={`p50 ${row.p50 ?? "—"} ms · p95 ${row.p95 ?? "—"} ms`} />)}</div> : <Empty title="No decisions recorded yet" />}
-        </Surface>
+      <div className="event-column">
+        {owner && <section id="sources" aria-labelledby="sources-title" tabIndex={-1}>
+          <h2 id="sources-title">Knowledge</h2>
+          {!events.rows.length && <Empty title="No events yet" description="Connect your Slack app and create an event in Settings." />}
+          <div className="event-grid">
+            {events.rows.map((event) => <Surface key={event.event} title={event.name} description={event.channel} actions={<Status kind={event.active ? "success" : "warning"}>{event.active ? "Active" : "Paused"}</Status>}>
+              <div className="event-disclosures">
+                {docs?.rows.filter((row) => row.event === event.event).map((row) => <details key={row.revision}>
+                  <summary><span>{row.title}</span><Status kind={row.status === "approved" ? "success" : "info"}>{row.status}</Status></summary>
+                  <p>{row.source} · {row.kind} · {new Date(Number(row.created_at)).toISOString()}</p>
+                  {row.url && <p>{row.url}</p>}<p>SHA-256 <code>{row.content_hash}</code></p><pre>{row.content}</pre>
+                  {row.status === "draft" && <ActionForm action="source-approve" label="Approve public revision">{hidden("event", event.event)}{hidden("revision", row.revision)}{check("public", "Publish this reviewed text as a cited source")}</ActionForm>}
+                  {row.status === "approved" && <ActionForm action="source-retire" label="Withdraw revision">{hidden("event", event.event)}{hidden("revision", row.revision)}</ActionForm>}
+                  <ActionForm action="source-delete" label="Delete revision">{hidden("event", event.event)}{hidden("revision", row.revision)}</ActionForm>
+                </details>)}
+                <details><summary>Add source revision</summary>
+                  <ActionForm action="source-add" label="Save draft source">
+                    {hidden("event", event.event)}{field("source", "Source slug")}{field("title", "Source title")}
+                    <Select name="kind" label="Source type" options={[
+                      { value: "text", label: "Text or Markdown" },
+                      { value: "faq", label: "Curated FAQ" },
+                      ...(!previewFixtures() ? [{ value: "url", label: "Public HTTPS URL" }] : []),
+                    ]} />
+                    {!previewFixtures() && <label className="event-field">Public source URL<input name="url" type="url" /></label>}
+                    <label className="event-field">Upload text or Markdown<input name="file" type="file" accept=".txt,.md,.markdown" /></label>
+                    <label className="event-field">Source text<textarea name="content" rows={6} aria-describedby={"faq-" + event.event} /></label>
+                    <p id={"faq-" + event.event}>For FAQ entries, use Q: and A: lines followed by a blank line.</p>
+                  </ActionForm>
+                </details>
+              </div>
+            </Surface>)}
+          </div>
+        </section>}
+        <HelperInbox jobs={jobs?.rows ?? []} team={team} fixture={fixture} />
       </div>
-    </section>}
+      <div className="event-column">
+        <section id="preview" aria-labelledby="preview-title" tabIndex={-1}>
+          <h2 id="preview-title">Preview</h2>
+          {!events.rows.length && <Empty title="No events to preview" description="Preview becomes available after an organizer creates an event." />}
+          <div className="event-grid">
+            {events.rows.map((event) => <Surface key={event.event} title={event.name} description="See the exact quote or handoff for a question.">
+              <ActionForm key={revisions?.rows.find((row) => row.event === event.event)?.revisions} action="preview" label="Check question">{hidden("event", event.event)}{field("question", "Event support question")}</ActionForm>
+            </Surface>)}
+          </div>
+        </section>
+        <section id="decision-latency" aria-label="Decision latency">
+          <Surface title="Decision latency">
+            {statistics?.rows.length ? <table className="event-latency" aria-label="Decision latency by outcome">
+              <thead><tr><th scope="col">Outcome</th><th scope="col">Count</th><th scope="col">p50</th><th scope="col">p95</th></tr></thead>
+              <tbody>{statistics.rows.map((row) => <tr key={row.outcome}>
+                <th scope="row">{outcomeLabel(row.outcome)}</th>
+                <td>{row.total}</td>
+                <td>{row.p50 == null ? "—" : `${row.p50} ms`}</td>
+                <td>{row.p95 == null ? "—" : `${row.p95} ms`}</td>
+              </tr>)}</tbody>
+            </table> : <Empty title="No decisions recorded yet" description="Timing appears after Pixie records its first decision." />}
+          </Surface>
+        </section>
+      </div>
+    </div>}
 
     {hasIncidentsSection && <section id="incidents" aria-labelledby="incidents-title" tabIndex={-1}>
       <h2 id="incidents-title">Incidents</h2>
@@ -248,6 +256,48 @@ export default async function EventSupportPage() {
     </section>}
     <footer><a href="https://github.com/0xque/pixie/tree/feat/verified-source-revival-dec02">Pixie Wizard source code</a> · <a href="https://github.com/0xque/design/tree/2b348bcc8d2e4ac0ae4100c46f3defffdb64e1ef">Querencia components and license</a></footer>
   </DashboardFrame>;
+}
+
+function HelperInbox({ jobs, team, fixture }: { jobs: InboxJob[]; team: string; fixture: boolean }) {
+  const waiting = jobs.filter((job) => job.state !== "sent" && job.label !== "resolved");
+  const history = jobs.filter((job) => job.state === "sent" || job.label === "resolved");
+
+  return <section id="inbox" aria-labelledby="inbox-title" tabIndex={-1}>
+    <h2 id="inbox-title">Helper inbox</h2>
+    <Surface title="Handoffs" description="Open a handoff to review it or take over the Slack thread." actions={<a href="/api/event-support/reviews">Export reviews</a>}>
+      {waiting.length ? <div className="event-disclosures">
+        {waiting.map((job) => <InboxJobRow key={job.event_id} job={job} team={team} fixture={fixture} />)}
+      </div> : <Empty title="No handoffs waiting" description="Questions that need a helper appear here." />}
+      {history.length > 0 && <details className="event-history">
+        <summary>Recent activity <small>{history.length}</small></summary>
+        <div className="event-disclosures">
+          {history.map((job) => <InboxJobRow key={job.event_id} job={job} team={team} fixture={fixture} />)}
+        </div>
+      </details>}
+    </Surface>
+  </section>;
+}
+
+function InboxJobRow({ job, team, fixture }: { job: InboxJob; team: string; fixture: boolean }) {
+  const resolved = job.label === "resolved";
+  const status = resolved ? "Resolved" : job.state === "handoff" ? "Needs a helper" : job.state === "uncertain" ? "Delivery uncertain" : "Sent";
+
+  return <details className="event-inbox-row">
+    <summary><span>{job.name} <small>{outcomeLabel(job.outcome ?? job.state)}</small></span><Status kind={resolved || job.state === "sent" ? "success" : "warning"}>{status}</Status></summary>
+    {fixture ? <p>Fixture Slack thread <code>{job.channel} · {job.thread}</code></p> :
+      <p><a href={"https://app.slack.com/archives/" + job.channel + "/p" + job.thread.replace(".", "")}>Open Slack thread</a></p>}
+    {job.revision && <p>{job.source_status === "approved" && <><a href={`/api/event-support/source/${team}/${job.event}/${job.revision}`}>Source snapshot</a> · </>}Revision <code>{job.revision}</code> · Passage <code>{job.passage}</code></p>}
+    <ActionForm action="review-save" label="Save review">
+      {hidden("event", job.event)}{hidden("job", job.event_id)}
+      <Select label="Review label" name="label" defaultValue={job.label ?? "correct"} options={["correct", "wrong", "unsupported", "conflict", "stale", "resolved"].map((label) => ({ value: label, label }))} />
+      <details className="event-review-extra">
+        <summary>Add redacted example</summary>
+        <label className="event-field">Optional redacted example<textarea name="example" /></label>
+        {check("consent", "Save this redacted example under the event retention policy")}
+      </details>
+    </ActionForm>
+    {job.label && <ActionForm action="review-delete" label="Delete review">{hidden("event", job.event)}{hidden("job", job.event_id)}</ActionForm>}
+  </details>;
 }
 
 function EventForm({ event }: { event?: EventRow }) {

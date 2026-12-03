@@ -110,6 +110,43 @@ async function currentSection(page, section) {
   assert.equal(await navigation(page).locator('[aria-current="location"]').count(), 1);
 }
 
+async function workbenchBounds(page) {
+  return page.evaluate(() => Object.fromEntries(["sources", "inbox", "preview", "decision-latency"].flatMap((id) => {
+    const section = document.getElementById(id);
+    if (!section) return [];
+    const { left, top, bottom, width } = section.getBoundingClientRect();
+    return [[id, { left, top: top + scrollY, bottom: bottom + scrollY, width }]];
+  })));
+}
+
+function assertSectionGap(previous, next) {
+  const gap = next.top - previous.bottom;
+  assert(gap >= 16 && gap <= 24, `Expected a 16–24 px section gap, measured ${gap}px`);
+  return gap;
+}
+
+function assertDesktopWorkbench(bounds) {
+  const { sources, inbox, preview, "decision-latency": latency } = bounds;
+  const leftTop = sources ?? inbox;
+  assert.equal(leftTop.top, preview.top);
+  assert.equal(leftTop.width, preview.width);
+  assert(leftTop.left + leftTop.width < preview.left);
+  assert.equal(leftTop.left, inbox.left);
+  assert.equal(preview.left, latency.left);
+  assert.equal(preview.width, latency.width);
+  return { left: sources && assertSectionGap(sources, inbox), right: assertSectionGap(preview, latency) };
+}
+
+async function assertMobileWorkbench(page, width) {
+  assert.deepEqual(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth]), [width, width]);
+  const { sources, inbox, preview, "decision-latency": latency } = await workbenchBounds(page);
+  for (const [previous, next] of [[sources, inbox], [inbox, preview], [preview, latency]]) {
+    assert.equal(previous.left, next.left);
+    assert.equal(previous.width, next.width);
+    assertSectionGap(previous, next);
+  }
+}
+
 async function submit(page, label, inputs, checks = []) {
   const target = form(page, label);
   for (const [name, value] of Object.entries(inputs)) await target.getByLabel(name, { exact: true }).fill(value);
@@ -456,6 +493,9 @@ try {
   await organizer.getByText("Sign-in failed.").waitFor();
   await signIn(organizer, users[0]);
   await organizer.getByText("Organizer", { exact: true }).waitFor();
+  await organizer.getByText("No handoffs waiting", { exact: true }).waitFor();
+  await organizer.getByText("No decisions recorded yet", { exact: true }).waitFor();
+  assertDesktopWorkbench(await workbenchBounds(organizer));
   const legacy = await organizer.request.get("/overview", { maxRedirects: 0 });
   assert.equal(legacy.status(), 307);
   assert.equal(new URL(legacy.headers().location, base).pathname, "/");
@@ -476,7 +516,7 @@ try {
   await signIn(member, users[2]);
   assert.deepEqual(await linksFor(member), [["Keys", "#keys"]]);
   await currentSection(member, "keys");
-  assert.equal(await member.locator("#sources, #inbox, #preview, #settings, #incidents").count(), 0);
+  assert.equal(await member.locator(".event-workbench, #sources, #inbox, #preview, #decision-latency, #settings, #incidents").count(), 0);
   assert.equal((await member.request.get("/api/event-support/reviews")).status(), 403);
   await submit(member, "Add OpenRouter key", { "OpenRouter key": key });
   await member.getByText("Set a daily budget and authorize the chosen event").waitFor();
@@ -552,12 +592,14 @@ try {
   assert.equal(crossTenantCitation.status, 404);
   passed("Approving a replacement resets Preview, invalidates the cached quote and old citation, and sends the new rule");
 
-  const helper = await (await context()).newPage();
+  const helper = await (await context({ viewport: { width: 1440, height: 1000 } })).newPage();
   await signIn(helper, users[1]);
   assert.deepEqual(await linksFor(helper), [
-    ["Preview", "#preview"], ["Helpers", "#inbox"], ["Incidents", "#incidents"], ["Keys", "#keys"],
+    ["Helpers", "#inbox"], ["Preview", "#preview"], ["Incidents", "#incidents"], ["Keys", "#keys"],
   ]);
-  await currentSection(helper, "preview");
+  await currentSection(helper, "inbox");
+  assert.equal(await helper.locator("#sources, #settings").count(), 0);
+  assertDesktopWorkbench(await workbenchBounds(helper));
   await navigation(helper).getByRole("link", { name: "Helpers", exact: true }).click();
   await currentSection(helper, "inbox");
   await helper.getByRole("heading", { name: "Helper inbox", exact: true }).waitFor();
@@ -609,7 +651,7 @@ try {
 
   await organizer.reload();
   const ownerLinks = [
-    ["Knowledge", "#sources"], ["Preview", "#preview"], ["Helpers", "#inbox"],
+    ["Knowledge", "#sources"], ["Helpers", "#inbox"], ["Preview", "#preview"],
     ["Incidents", "#incidents"], ["Keys", "#keys"], ["Settings", "#settings"],
   ];
   assert.deepEqual(await linksFor(organizer), ownerLinks);
@@ -642,11 +684,22 @@ try {
     matchMedia("(prefers-reduced-motion: reduce)").matches, getComputedStyle(el).transitionDuration,
   ]), [true, "0s"]);
   assert.equal(await organizer.locator(".q-surface").count() > 0, true);
+  const unexpanded = await workbenchBounds(organizer);
+  assertDesktopWorkbench(unexpanded);
   const nextQuote = await preview(organizer, question, "Verified source quote");
   await nextQuote.getByText(question, { exact: true }).waitFor();
   assert.equal(await nextQuote.locator("blockquote").textContent(), quote2);
   const citation = await nextQuote.getByRole("link", { name: "Source snapshot" }).getAttribute("href");
   assert.equal(citation, publicUrl + `/api/event-support/source/${team}/pocket-arcade/${current.revision}`);
+  const withQuote = await workbenchBounds(organizer);
+  assertDesktopWorkbench(withQuote);
+  assert.equal(withQuote.inbox.top, unexpanded.inbox.top);
+  const resultGrowth = withQuote.preview.bottom - unexpanded.preview.bottom;
+  assert(resultGrowth > 0);
+  assert.equal(withQuote["decision-latency"].top - unexpanded["decision-latency"].top, resultGrowth);
+  const latency = organizer.getByRole("table", { name: "Decision latency by outcome" });
+  assert.deepEqual(await latency.getByRole("columnheader").allTextContents(), ["Outcome", "Count", "p50", "p95"]);
+  assert.equal(await latency.getByRole("row", { name: /^Source quote/ }).getByRole("cell").first().textContent(), "2");
   await organizer.evaluate(() => window.scrollTo(0, 0));
   await screenshot(organizer, "pixie-pocket-arcade-desktop", true);
   await screenshot(organizer, "pixie-pocket-arcade-verified-quote", false);
@@ -658,8 +711,26 @@ try {
   const reviewedHandoff = organizer.locator("#inbox summary").filter({ hasText: "Needs a helper" });
   await reviewedHandoff.click();
   await reviewedHandoff.locator("..").getByText(/Fixture Slack thread/).waitFor();
+  const optionalExample = reviewedHandoff.locator("..").getByText("Add redacted example", { exact: true });
+  const exampleField = reviewedHandoff.locator("..").getByLabel("Optional redacted example", { exact: true });
+  assert.equal(await exampleField.isVisible(), false);
+  await optionalExample.focus();
+  await organizer.keyboard.press("Enter");
+  assert.equal(await exampleField.isVisible(), true);
+  await organizer.keyboard.press("Enter");
+  assert.equal(await exampleField.isVisible(), false);
+  const history = organizer.locator("#inbox .event-history");
+  assert.equal(await history.evaluate((el) => el.open), false);
+  await history.locator("summary").first().click();
+  assert.equal(await history.getByText("Sent", { exact: true }).filter({ visible: true }).count(), 2);
+  await history.locator("summary").first().click();
+  const handoffBounds = await workbenchBounds(organizer);
+  const desktopGaps = assertDesktopWorkbench(handoffBounds);
+  assert.equal(handoffBounds.inbox.top, unexpanded.inbox.top);
+  assert.deepEqual(organizer.viewportSize(), { width: 1440, height: 1000 });
   await organizer.evaluate(() => window.scrollTo(0, 0));
   await screenshot(organizer, "pixie-pocket-arcade-handoff", false);
+  passed(`Independent desktop reflow with an expanded handoff at 1440×1000 (Knowledge to Inbox ${desktopGaps.left}px, Preview to Decision latency ${desktopGaps.right}px)`);
 
   const mobile = await (await context({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })).newPage();
   await signIn(mobile, users[0]);
@@ -675,14 +746,20 @@ try {
   await currentSection(mobile, "preview");
   const mobileQuote = await preview(mobile, question, "Verified source quote");
   assert.equal(await mobileQuote.locator("blockquote").textContent(), quote2);
-  const size = await mobile.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
-  assert.deepEqual(size, { viewport: 390, document: 390 });
-  await mobile.setViewportSize({ width: 320, height: 680 });
-  assert.deepEqual(await mobile.evaluate(() => [innerWidth, document.documentElement.scrollWidth]), [320, 320]);
-  assert(await navigation(mobile).getByRole("link", { name: "Settings", exact: true }).isVisible());
-  await mobile.setViewportSize({ width: 390, height: 844 });
+  await preview(mobile, prize, "Would hand off");
+  await navigation(mobile).getByRole("link", { name: "Helpers", exact: true }).tap();
+  await currentSection(mobile, "inbox");
+  const mobileHandoff = mobile.locator("#inbox summary").filter({ hasText: "Needs a helper" });
+  await mobileHandoff.tap();
+  await mobileHandoff.locator("..").getByText(/Fixture Slack thread/).waitFor();
+  await assertMobileWorkbench(mobile, 390);
   await mobile.evaluate(() => window.scrollTo(0, 0));
   await screenshot(mobile, "pixie-pocket-arcade-mobile", true);
+  await mobile.setViewportSize({ width: 320, height: 680 });
+  await assertMobileWorkbench(mobile, 320);
+  assert(await navigation(mobile).getByRole("link", { name: "Settings", exact: true }).isVisible());
+  await mobile.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(mobile, "pixie-pocket-arcade-mobile-320", true);
   assert.deepEqual(pageErrors, []);
   passed("Pixie sidebar role gating, keyboard focus, active fragments and history, persistent desktop and compact mobile navigation, reduced motion and licensed controls");
   await verifyRecovery(helper, current);

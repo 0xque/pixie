@@ -11,7 +11,7 @@ import { dashboardNavigationSprites } from "../_components/PixelIcons";
 import { ThemeToggle } from "../_components/ThemeToggle";
 import { IconExit } from "../_components/icons";
 import { logout } from "./actions";
-import { eventViewData } from "./data";
+import { eventViewData, type EventViewData } from "./data";
 import { ActionForm } from "./form";
 import { EventViewFocus } from "./navigation";
 import { HelperInbox, Incidents, Knowledge, Preview } from "./operations";
@@ -37,12 +37,16 @@ const descriptions: Record<Exclude<EventSection, "overview">, string> = {
   settings: "Manage the Slack connection, events, and optional casual chat.",
 };
 
-export default async function EventSupportPage({ searchParams }: { searchParams: Promise<{ view?: string | string[] }> }) {
-  if (!eventSupportEnabled()) notFound();
-  const operator = await actor();
+export default async function EventSupportPage({ searchParams }: { searchParams: Promise<{ view?: string | string[]; example?: string | string[] }> }) {
+  // Demo is confined to an explicitly enabled, database-free Vercel Preview.
+  // Never create an operator session or query the application database for it.
+  const walkthrough = process.env.VERCEL_ENV === "preview" && process.env.PIXIE_REVIEW_WALKTHROUGH === "1" &&
+    !eventSupportEnabled() && !process.env.PIXIE_EVENT_DATABASE_URL && !process.env.DATABASE_URL;
+  if (!eventSupportEnabled() && !walkthrough) notFound();
+  const operator = walkthrough ? { team: "TPOCKET", id: "demo-organizer", role: "owner" as const } : await actor();
   if (!operator) return <OperatorSignIn />;
 
-  const fixture = fixtureMode();
+  const fixture = walkthrough || fixtureMode();
   const { team, role, id } = operator;
   const owner = role === "owner";
   const sections: EventSection[] = [
@@ -53,11 +57,11 @@ export default async function EventSupportPage({ searchParams }: { searchParams:
     ...(owner ? ["settings" as const] : []),
   ];
 
-  const { view: requested } = await searchParams;
+  const { view: requested, example } = await searchParams;
   const known = typeof requested === "string" && isEventSection(requested);
   const allowed = known && sections.includes(requested);
   const view = allowed ? requested : "overview";
-  const data = await eventViewData(operator, view);
+  const data = walkthrough ? exampleWorkspace : await eventViewData(operator, view);
   const context = data.events.length === 1 ? data.events[0].name : "Event Support";
   const description = view === "overview"
     ? role === "contributor"
@@ -86,7 +90,7 @@ export default async function EventSupportPage({ searchParams }: { searchParams:
     sidebar={<>
       <div className="event-rail-brand"><DashboardWordmark href="/event-support" /></div>
       <OrchardSidebar model={sidebar} markup={renderSidebar(sidebar)} />
-      <form id="event-sidebar-signout" action={logout} hidden />
+      {!walkthrough && <form id="event-sidebar-signout" action={logout} hidden />}
     </>}
     header={<>
       <div className="event-breadcrumb">
@@ -94,9 +98,9 @@ export default async function EventSupportPage({ searchParams }: { searchParams:
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <ThemeToggle />
-        <form action={logout} className="event-session lg:hidden">
+        {!walkthrough && <form action={logout} className="event-session lg:hidden">
           <Button type="submit" variant="ghost" aria-label="Sign out" title="Sign out"><IconExit size={16} /></Button>
-        </form>
+        </form>}
       </div>
       <EventSupportMobileNav sections={sections} view={view} />
     </>}
@@ -110,10 +114,13 @@ export default async function EventSupportPage({ searchParams }: { searchParams:
       <div className="event-view-meta">
         {view === "overview" && <Status>{roles[role]}</Status>}
         {fixture && view === "overview" && <Status kind="warning">Fixture mode</Status>}
-        {view === "inbox" && <a href="/api/event-support/reviews" className="event-secondary-link">Export reviews</a>}
+        {view === "inbox" && !walkthrough && <a href="/api/event-support/reviews" className="event-secondary-link">Export reviews</a>}
       </div>
     </header>
     {requested !== undefined && !allowed && <p className="event-feedback" role="status">{known ? "This section isn’t available to your role." : "That Event Support section couldn’t be found."}</p>}
+    {walkthrough && <p className="event-feedback" role="status">Pocket Arcade is fictional. Browse the workspace and try sample replies; settings and reviews are read-only.</p>}
+    {walkthrough && view === "preview" && <WalkthroughExamples example={example} />}
+    <fieldset disabled={walkthrough} className="contents">
     {view === "overview" && <Overview role={role} data={data} />}
     {view === "sources" && <Knowledge events={data.events} sources={data.sources} />}
     {view === "inbox" && <HelperInbox jobs={data.jobs} team={team} fixture={fixture} />}
@@ -121,6 +128,7 @@ export default async function EventSupportPage({ searchParams }: { searchParams:
     {view === "incidents" && <Incidents events={data.events} incidents={data.incidents} owner={owner} />}
     {view === "keys" && <Keys events={data.events} contribution={data.key} owner={owner} fixture={fixture} />}
     {view === "settings" && <Settings team={team} events={data.events} slack={data.slack} chat={data.chat} fixture={fixture} />}
+    </fieldset>
     <footer className="event-footer">
       <a href="https://github.com/0xque/pixie">Pixie source</a>
       <a href="https://github.com/0xque/design/tree/2b348bcc8d2e4ac0ae4100c46f3defffdb64e1ef">Querencia components and license</a>
@@ -146,4 +154,37 @@ function OperatorSignIn() {
       </Surface>
     </main>
   </div>;
+}
+
+const exampleRule = "Registration closes on January 14, 2030 at 18:00 UTC. Register before this time to submit an entry.";
+const exampleWorkspace: EventViewData = {
+  slack: { app_id: "APOCKET", slack_fingerprint: "demo-bot", signing_fingerprint: "demo-signing" },
+  events: [{ event: "pocket-arcade", name: "Pocket Arcade", channel: "CPOCKET", active: true, review_days: 14 }],
+  key: undefined,
+  chat: undefined,
+  sources: [{
+    event: "pocket-arcade", source: "handbook", revision: "demo-handbook",
+    title: "Pocket Arcade handbook", kind: "text", url: null, content: exampleRule, status: "approved",
+    content_hash: "Fictional preview", created_at: "1893456000000",
+  }],
+  revisions: [{ event: "pocket-arcade", revisions: "demo-handbook" }],
+  jobs: [
+    { name: "Pocket Arcade", event: "pocket-arcade", event_id: "sample-handoff", state: "handoff",
+      thread: "1893456000.000001", outcome: "no_match", revision: null, passage: null, channel: "CPOCKET", label: null, source_status: null },
+    { name: "Pocket Arcade", event: "pocket-arcade", event_id: "sample-quote", state: "sent",
+      thread: "1893456000.000002", outcome: "quote", revision: null, passage: null, channel: "CPOCKET", label: null, source_status: null },
+  ],
+  incidents: [],
+  latency: [{ outcome: "no_match", total: 1, p50: null, p95: null }, { outcome: "quote", total: 1, p50: null, p95: null }],
+};
+
+function WalkthroughExamples({ example }: { example?: string | string[] }) {
+  return <Surface heading="h2" title="Try a sample question" description="These examples play back fictional results without calling Slack or an AI provider.">
+    <div className="flex flex-wrap gap-4">
+      <Link className="event-secondary-link" href="/event-support?view=preview&example=deadline" prefetch={false}>When does registration close?</Link>
+      <Link className="event-secondary-link" href="/event-support?view=preview&example=prize" prefetch={false}>What is the prize?</Link>
+    </div>
+    {example === "deadline" && <p className="mt-4" role="status"><Status kind="success">Exact source quote</Status> <q>{exampleRule}</q> <Link className="event-secondary-link" href="/event-support?view=sources" prefetch={false}>Open the handbook</Link></p>}
+    {example === "prize" && <p className="mt-4" role="status"><Status kind="warning">Would hand off</Status> There’s no approved prize rule. <Link className="event-secondary-link" href="/event-support?view=inbox" prefetch={false}>Open the helper inbox</Link></p>}
+  </Surface>;
 }

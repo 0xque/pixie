@@ -18,7 +18,7 @@ export function Segmented<T extends string>({label,value,options,onChange}:{labe
  </div></LayoutGroup>
 }
 export function Status({kind="info",children}:{kind?:"success"|"warning"|"error"|"info";children:ReactNode}){return <span className="q-status" data-kind={kind}><i aria-hidden="true"/>{children}</span>}
-export function Surface({title,description,actions,children}:{title:string;description?:string;actions?:ReactNode;children:ReactNode}){return <section className="q-surface"><header><div><h3>{title}</h3>{description&&<p>{description}</p>}</div>{actions}</header>{children}</section>}
+export function Surface({title,heading:Heading="h3",description,actions,children}:{title:string;heading?:"h2"|"h3";description?:string;actions?:ReactNode;children:ReactNode}){return <section className="q-surface"><header><div><Heading>{title}</Heading>{description&&<p>{description}</p>}</div>{actions}</header>{children}</section>}
 export function Stat({label,value,note,color}:{label:string;value:string;note?:string;color?:string}){return <div className="q-stat"><span>{color&&<i style={{background:color}} aria-hidden="true"/>}{label}</span><strong>{value}</strong>{note&&<small>{note}</small>}</div>}
 export function Empty({title,description}:{title:string;description?:string}){return <div className="q-empty"><b>{title}</b>{description&&<p>{description}</p>}</div>}
 export function Skeleton({height=32}:{height?:number}){return <div className="q-skeleton" aria-hidden="true" style={{height}}/>}

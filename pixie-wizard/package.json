@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 4901",
-    "build": "next build",
+    "dev": "node scripts/build-event-sidebar.mjs && next dev -H 127.0.0.1 -p 4901",
+    "build": "node scripts/build-event-sidebar.mjs && next build",
     "start": "next start -p 4901",
     "typecheck": "tsc --noEmit",
     "test": "bun ../scripts/run-tests.mjs --wizard",
@@ -29,11 +29,13 @@
     "d3-array": "^3.2.4",
     "d3-shape": "^3.2.0",
     "gsap": "^3.15.0",
+    "lucide-svelte": "0.510.0",
     "motion": "^13.2.0",
     "next": "16.2.6",
     "pg": "^8.23.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "svelte": "5.57.0",
     "tailwind-merge": "^3.6.0"
   },
   "devDependencies": {
@@ -42,6 +44,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "0.27.3",
     "pg-mem": "^3.0.14",
     "tailwindcss": "^4",
     "typescript": "^5"

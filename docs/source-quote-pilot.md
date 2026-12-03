@@ -7,3 +7,9 @@ Enable for a staging program by setting `PIXIE_SOURCE_QUOTE_PROGRAMS`, `PIXIE_SO
 Use redacted, approved examples to evaluate. Record outcome, source revision, wrong passage and missing answer separately and report both answer precision and coverage. Add source disagreements, stale docs, unsupported questions and near matches to the fixture set. Keep raw production question-answer logging and online learning off: this change does not add a new question store or alter existing operational retention. Review those policies separately before activating the pilot.
 
 Remove the program from `PIXIE_SOURCE_QUOTE_PROGRAMS` to roll back. Do not turn on this integration in a live workspace before confirming operator consent, free-route eligibility, and held-out evaluation in staging.
+
+### Event Support organizer workspace
+
+Sign in at `/event-support`. Overview points to the next setup or support action, and the sidebar opens focused views. Organizers can configure Slack and events, publish Knowledge revisions, use Preview, review handoffs, publish incident notices, and manage their own contributed key. Helpers can use Preview, review handoffs, publish incident notices, and manage their own key. Contributors can see the event scope and manage their own optional key. A workspace with no events shows the next setup action or explains what the organizer needs to do.
+
+The desktop rail uses the [pinned native Querencia Sidebar](../pixie-wizard/components/querencia/orchard-sidebar/README.md). The mobile header links to the same views. Existing links such as `/event-support#preview` are forwarded to the focused view for roles that have access. The legacy Pixie Wizard routes under `/overview` and `/programs` retain their separate sign-in and navigation. Event Support uses its existing operator roles, protections, and queue. Build the Wizard with `bun run build` from `pixie-wizard` to include the native sidebar.

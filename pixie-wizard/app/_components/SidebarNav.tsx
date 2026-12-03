@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSyncExternalStore } from "react";
 import type { ComponentType } from "react";
+import { eventHref, eventSections, type EventSection } from "../event-support/sections";
 import {
   IconHome,
   IconGrid,
@@ -63,20 +63,17 @@ function NavLink({
   href,
   label,
   exact,
-  currentSection,
   muted,
   Icon,
 }: {
   href: string;
   label: string;
   exact: boolean;
-  currentSection?: EventSection;
   muted?: boolean;
   Icon: IconComponent;
 }) {
   const pathname = usePathname();
-  const fragment = href.startsWith("#");
-  const active = fragment ? href === `#${currentSection}` : isActive(pathname ?? "", href, exact);
+  const active = isActive(pathname ?? "", href, exact);
   const className = `relative flex items-center gap-2.5 rounded-[3px] py-[7px] pl-3 pr-2 text-[13px] transition-colors ${
     active ? "bg-brand/10 text-text" :
       `${muted ? "text-text-dim" : "text-text-muted"} hover:bg-panel-2 hover:text-text`
@@ -89,8 +86,7 @@ function NavLink({
       <Icon size={16} className={`shrink-0 ${active ? "text-lime" : ""}`} />
       {label}
   </>;
-  return fragment ? <a href={href} aria-current={active ? "location" : undefined} className={className}>{content}</a> :
-    <Link href={href} prefetch={false} aria-current={active ? "page" : undefined} className={className}>{content}</Link>;
+  return <Link href={href} prefetch={false} aria-current={active ? "page" : undefined} className={className}>{content}</Link>;
 }
 
 export function WorkspaceNav() {
@@ -103,47 +99,19 @@ export function WorkspaceNav() {
   );
 }
 
-function MobileNavLink({ href, label, exact, currentSection }: { href: string; label: string; exact: boolean; currentSection?: EventSection }) {
+function MobileNavLink({ href, label, exact, current }: { href: string; label: string; exact: boolean; current?: boolean }) {
   const pathname = usePathname();
-  const fragment = href.startsWith("#");
-  const active = fragment ? href === `#${currentSection}` : isActive(pathname ?? "", href, exact);
+  const active = current ?? isActive(pathname ?? "", href, exact);
   const className = `whitespace-nowrap border-b-2 pb-1.5 text-[13px] transition-colors ${
     active ? "border-brand text-text" : "border-transparent text-text-muted"
   }`;
-  return fragment ? <a href={href} aria-current={active ? "location" : undefined} className={className}>{label}</a> :
-    <Link href={href} prefetch={false} aria-current={active ? "page" : undefined} className={className}>{label}</Link>;
+  return <Link href={href} prefetch={false} aria-current={active ? "page" : undefined} className={className}>{label}</Link>;
 }
 
-const EVENT_SECTIONS = {
-  sources: ["Knowledge", IconDoc],
-  preview: ["Preview", IconGauge],
-  inbox: ["Helpers", IconUsers],
-  incidents: ["Incidents", IconSiren],
-  keys: ["Keys", IconKey],
-  settings: ["Settings", IconGear],
-} satisfies Record<string, [string, IconComponent]>;
-
-export type EventSection = keyof typeof EVENT_SECTIONS;
-
-function subscribeToSection(update: () => void) {
-  window.addEventListener("hashchange", update);
-  return () => window.removeEventListener("hashchange", update);
-}
-
-const fragmentSection = () => window.location.hash.slice(1);
-const noFragment = () => "";
-
-export function EventSupportNav({ sections, mobile }: { sections: EventSection[]; mobile?: boolean }) {
-  const fragment = useSyncExternalStore(subscribeToSection, fragmentSection, noFragment);
-  const current = sections.find((section) => section === fragment) ?? sections[0];
+export function EventSupportMobileNav({ sections, view }: { sections: EventSection[]; view: EventSection }) {
   return (
-    <nav aria-label="Event support dashboard" className={mobile ? "event-mobile-nav lg:hidden" : "mt-2.5 space-y-px"}>
-      {sections.map((section) => {
-        const [label, Icon] = EVENT_SECTIONS[section];
-        return mobile ?
-          <MobileNavLink key={section} href={`#${section}`} label={label} exact currentSection={current} /> :
-          <NavLink key={section} href={`#${section}`} label={label} exact currentSection={current} Icon={Icon} muted={section === "settings"} />;
-      })}
+    <nav aria-label="Event support dashboard" className="event-mobile-nav lg:hidden">
+      {sections.map((section) => <MobileNavLink key={section} href={eventHref(section)} label={eventSections[section].title} exact current={view === section} />)}
     </nav>
   );
 }

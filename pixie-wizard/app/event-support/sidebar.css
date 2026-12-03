@@ -1,0 +1,62 @@
+/* Querencia's Orchard Sidebar uses these component-scoped semantic tokens.
+   Geometry and weight values follow the pinned Orchard tokens; colours bind to Pixie's palette. */
+.event-orchard-sidebar {
+  --neutral-10: var(--color-text);
+  --neutral-7: var(--color-line-strong);
+  --text-default: var(--color-text);
+  --text-muted: var(--color-text-muted);
+  --text-faint: var(--color-text-muted);
+  --bg-surface: var(--color-panel-2);
+  --accent-solid: var(--color-brand);
+  --on-solid: var(--color-ink);
+  --material-chrome-bg: var(--color-panel);
+  --material-chrome-edge: var(--color-line);
+  --nav-active-bg: color-mix(in oklab, var(--color-brand) 12%, var(--color-panel));
+  --nav-active-fg: var(--text-default);
+  --nav-active-icon: var(--color-mark);
+  --nav-active-shadow: 0 1px 3px color-mix(in oklab, var(--neutral-10) 8%, transparent);
+  --corner: round;
+  --corner-scale: 1;
+  --radius-panel: 1.125rem;
+  --text-headline: .9375rem;
+  --text-body: .875rem;
+  --text-callout: .8125rem;
+  --text-caption: .75rem;
+  --weight-medium: 550;
+  --weight-semibold: 650;
+  --rond-ident: 10;
+  --dur-fast: 140ms;
+  --fade-in: 140ms;
+  --fade-out: 100ms;
+  --curve-in: ease-in;
+  --curve-out: ease-out;
+  --spring-press-duration: 242ms;
+  --spring-press: ease-out;
+  --spring-smooth-duration: 330ms;
+  --spring-smooth: ease;
+  flex: 1;
+  min-height: 0;
+  font-family: var(--font-sans, system-ui);
+}
+.event-orchard-sidebar nav .org { text-decoration: none; }
+.event-orchard-sidebar nav .org-avatar { font-family: var(--font-display); color: var(--color-on-brand); background: var(--color-lime); }
+.event-orchard-sidebar nav .me-avatar { color: var(--color-text); }
+.event-orchard-sidebar nav .event-rail-exit { flex: none; margin-left: auto; color: var(--text-muted); }
+.event-orchard-sidebar nav[data-collapsed="true"] .event-rail-exit { display: none; }
+.event-orchard-sidebar nav .event-orchard-glyph { color: var(--text-muted); }
+.event-orchard-sidebar nav a[aria-current="page"] .event-orchard-glyph { color: var(--nav-active-icon); }
+.event-orchard-sidebar nav:focus-within { scrollbar-color: var(--color-line-strong) transparent; }
+.event-orchard-sidebar nav .scroll:focus-within { scrollbar-width: thin; }
+
+@media (min-width: 64rem) {
+  .event-shell { --event-rail-width: 15rem; }
+  .event-shell:has(.event-orchard-sidebar nav[data-collapsed="true"]) { --event-rail-width: 4.5rem; }
+  .event-shell > aside { width: var(--event-rail-width); padding: .75rem .5rem; background: transparent; border: 0; }
+  .event-shell > aside + div { padding-left: var(--event-rail-width); }
+  .event-shell > aside > div:first-child { display: flex; flex-direction: column; overflow: visible; }
+  .event-rail-brand { margin: .35rem .65rem .9rem; }
+  .event-shell:has(.event-orchard-sidebar nav[data-collapsed="true"]) .event-rail-brand { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .event-orchard-sidebar nav .item:active { transform: none; }
+}

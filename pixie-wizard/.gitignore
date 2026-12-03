@@ -7,3 +7,6 @@ out
 next-env.d.ts
 .vercel
 .env*
+/components/querencia/orchard-sidebar/sidebar-client.mjs
+/components/querencia/orchard-sidebar/sidebar-server.mjs
+/components/querencia/orchard-sidebar/sidebar-generated.css

@@ -440,3 +440,14 @@ export function PixelIconExit({ size = 32, className }: IconProps) {
 export function PixelIconPlus({ size = 32, className }: IconProps) {
   return <PixelSvg size={size} className={className} d={SPRITE_SOFTWARE_SIGNS_MATHS_PLUS_ADDITION_BONUS_ADD_NEW} />;
 }
+
+// The Svelte sidebar uses the same generated geometry as the dashboard icons.
+export const dashboardNavigationSprites = {
+  overview: SPRITE_MAP_MARKERS_BUILDING_HOME_HOUSE,
+  sources: SPRITE_TOOLS_CRAFTING_BOOKS_MANUAL_DOCUMENTATION_READING,
+  inbox: SPRITE_TRAVEL_PERSON_PLAYER_CHARACTER_THREE_PEOPLE_MULTIPLAYER,
+  preview: SPRITE_TRAVEL_CAR_DRIVING_SPEEDOMETER_GRAPH,
+  incidents: SPRITE_TRAVEL_BELL_ALARM_ALERT_DISASTER,
+  keys: SPRITE_TOOLS_CRAFTING_KEY_UNLOCK_1,
+  settings: SPRITE_SOFTWARE_OPTIONS_SETTINGS_COGWHEEL_GEAR_MECHANICS,
+} as const;

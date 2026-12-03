@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { digest, safeEqual, sha } from "./crypto";
-import { fixtureMode } from "./slack";
+import { localFixtures } from "./config";
 
 export type Role = "owner" | "helper" | "contributor";
 type Account = { id: string; team: string; role: Role; tokenHash: string };
@@ -30,7 +30,7 @@ export async function signIn(id: string, token: string, team: string) {
   const exp = Date.now() + 8 * 3600000;
   const body = Buffer.from(JSON.stringify({ id: account.id, team: account.team, exp })).toString("base64url");
   (await cookies()).set(COOKIE, body + "." + signature(body, account), {
-    httpOnly: true, secure: !fixtureMode(), sameSite: "strict", maxAge: 28800, path: "/",
+    httpOnly: true, secure: !localFixtures(), sameSite: "strict", maxAge: 28800, path: "/",
   });
   return true;
 }

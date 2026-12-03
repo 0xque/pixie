@@ -70,18 +70,20 @@ export async function enqueueChat(install: SlackInstallation, event: SlackEvent)
   return result.rowCount === 1;
 }
 
-export async function drainChat(team: string | null) {
+export async function drainChat(team: string | null, eventId: string | null = null) {
   const now = Date.now();
   await query(
     `UPDATE event_chat_jobs SET state=CASE WHEN state='sending' THEN 'uncertain' ELSE 'handoff' END,
       question=NULL,outcome='worker_interrupted'
-     WHERE state IN ('processing','sending') AND lease_until<$1 AND ($2::text IS NULL OR team=$2)`, [now, team],
+     WHERE state IN ('processing','sending') AND lease_until<$1 AND ($2::text IS NULL OR team=$2) AND ($3::text IS NULL OR event_id=$3)`,
+    [now, team, eventId],
   );
   const { rows: [job] } = await query(
     `WITH pending AS (SELECT team,event_id FROM event_chat_jobs WHERE state='queued' AND ($1::text IS NULL OR team=$1)
+       AND ($3::text IS NULL OR event_id=$3)
        ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
      UPDATE event_chat_jobs j SET state='processing',lease_until=$2 FROM pending
-     WHERE j.team=pending.team AND j.event_id=pending.event_id RETURNING j.*`, [team, now + 25000],
+     WHERE j.team=pending.team AND j.event_id=pending.event_id RETURNING j.*`, [team, now + 25000, eventId],
   );
   if (!job) return;
   const ids = [job.team, job.event_id];

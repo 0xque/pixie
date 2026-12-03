@@ -1,6 +1,8 @@
 import { createHmac } from "node:crypto";
 import { safeEqual } from "./crypto";
 import { readBounded, slackText } from "./engine";
+import { fixtureMode } from "./config";
+export { fixtureMode } from "./config";
 
 export type SlackEvent = { id: string; channel: string; thread: string; question: string };
 export type SlackInstallation = { team: string; app_id: string; bot_user: string; slack_version: string; slack_secret: string; slack_token: string };
@@ -95,7 +97,6 @@ export function slackClient(request: typeof fetch = fetch): SlackClient {
   };
 }
 
-export const fixtureMode = () => process.env.PIXIE_EVENT_FIXTURES === "1" && !process.env.VERCEL;
 export const slackTransport = (): SlackClient => fixtureMode() ? {
   async authenticate(token) {
     if (!token.startsWith("xoxb-fixture-")) throw new Error("Fixture bot token required");

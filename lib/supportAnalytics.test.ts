@@ -1,6 +1,7 @@
 process.env.PIXIE_DB_PATH = ":memory:";
 
-const { test, before } = require("node:test");
+const { test, before, after } = require("node:test");
+const { setSystemTime } = require("bun:test");
 const assert = require("node:assert/strict");
 const db = require("./db") as unknown as TestDb;
 const tickets = require("./tickets") as typeof import("./tickets");
@@ -12,9 +13,11 @@ const WINDOW = 30 * DAY;
 const OPEN_STATUSES = ["open", "waiting_for_helper", "assigned", "claimed", "escalated", "reopened"];
 
 before(() => {
+  setSystemTime(new Date("2026-06-01T12:00:00Z"));
   db.close();
   db.open(":memory:");
 });
+after(() => setSystemTime());
 
 test("overview counts every ticket surface and status within the analytics window", async () => {
   const now = Date.now();

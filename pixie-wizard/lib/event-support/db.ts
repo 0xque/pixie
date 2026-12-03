@@ -2,10 +2,11 @@ import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { digest, unprotect } from "./crypto";
 import type { Revision } from "./engine";
 import type { SlackEvent, SlackInstallation } from "./slack";
+import { previewFixtures } from "./config";
 
 let shared: Pool | undefined;
 export function pool() {
-  const connectionString = process.env.PIXIE_EVENT_DATABASE_URL || process.env.DATABASE_URL;
+  const connectionString = process.env.PIXIE_EVENT_DATABASE_URL || (!previewFixtures() && process.env.DATABASE_URL);
   if (!connectionString) throw new Error("Event support requires PostgreSQL");
   return shared ??= new Pool({
     connectionString, max: 4, connectionTimeoutMillis: 1200, idleTimeoutMillis: 10000, statement_timeout: 1400,
@@ -54,6 +55,32 @@ export async function enqueue(install: SlackInstallation, event: SlackEvent, enc
     [install.team, event.channel, event.id, event.thread, encrypted, Date.now(), install.slack_version],
   );
   return result.rowCount === 1;
+}
+
+export async function hasUnsignaledJob(team: string, eventId: string) {
+  const result = await query(
+    `SELECT 1 FROM event_receipts r WHERE r.team=$1 AND r.event_id=$2 AND r.wake_published_at IS NULL AND (
+      EXISTS(SELECT 1 FROM event_jobs j WHERE j.team=r.team AND j.event_id=r.event_id AND j.state IN ('queued','processing','sending'))
+      OR EXISTS(SELECT 1 FROM event_chat_jobs j WHERE j.team=r.team AND j.event_id=r.event_id AND j.state IN ('queued','processing','sending'))
+    )`, [team, eventId],
+  );
+  return result.rowCount === 1;
+}
+
+export async function markWakePublished(team: string, eventId: string) {
+  await query(
+    "UPDATE event_receipts SET wake_published_at=$3 WHERE team=$1 AND event_id=$2 AND wake_published_at IS NULL",
+    [team, eventId, Date.now()],
+  );
+}
+
+export async function hasPendingJob(team: string, eventId: string) {
+  const { rows: [row] } = await query<{ pending: boolean }>(
+    `SELECT EXISTS(SELECT 1 FROM event_jobs WHERE team=$1 AND event_id=$2 AND state IN ('queued','processing','sending'))
+      OR EXISTS(SELECT 1 FROM event_chat_jobs WHERE team=$1 AND event_id=$2 AND state IN ('queued','processing','sending')) AS pending`,
+    [team, eventId],
+  );
+  return row.pending;
 }
 
 export async function sources(team: string, event: string) {

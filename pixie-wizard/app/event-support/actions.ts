@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { administer } from "@/lib/event-support/admin";
 import { actor, signIn, signOut } from "@/lib/event-support/auth";
+import { eventSupportEnabled } from "@/lib/event-support/config";
 
 export type ActionResult = {
   message?: string;
@@ -12,7 +13,7 @@ export type ActionResult = {
 };
 
 export async function login(_previous: ActionResult, form: FormData): Promise<ActionResult> {
-  if (process.env.PIXIE_EVENT_ENABLED !== "1") return { error: true, message: "Event support is unavailable." };
+  if (!eventSupportEnabled()) return { error: true, message: "Event support is unavailable." };
   if (!await signIn(String(form.get("operator") ?? ""), String(form.get("token") ?? ""), String(form.get("team") ?? ""))) {
     return { error: true, message: "Sign-in failed." };
   }
@@ -26,7 +27,7 @@ export async function logout() {
 
 export async function submit(_previous: ActionResult, form: FormData): Promise<ActionResult> {
   const operator = await actor();
-  if (process.env.PIXIE_EVENT_ENABLED !== "1" || !operator) return { error: true, message: "Sign in first." };
+  if (!eventSupportEnabled() || !operator) return { error: true, message: "Sign in first." };
   try {
     const result = await administer(operator, form);
     revalidatePath("/event-support");

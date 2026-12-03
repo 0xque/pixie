@@ -1,5 +1,12 @@
 {
   "framework": "nextjs",
+  "functions": {
+    "app/api/event-support/queue/route.ts": {
+      "experimentalTriggers": [
+        { "type": "queue/v2beta", "topic": "pixie-event-wake", "retryAfterSeconds": 10 }
+      ]
+    }
+  },
   "crons": [
     {
       "path": "/api/event-support/drain",

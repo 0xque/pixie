@@ -1,12 +1,13 @@
 import { drain, retention } from "@/lib/event-support/runtime";
 import { drainChat, expireChat } from "@/lib/event-support/chat";
 import { safeEqual } from "@/lib/event-support/crypto";
+import { eventSupportEnabled } from "@/lib/event-support/config";
 
 export const maxDuration = 30;
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET ?? "";
-  if (process.env.PIXIE_EVENT_ENABLED !== "1" || secret.length < 32 || !safeEqual(request.headers.get("authorization") ?? "", "Bearer " + secret)) {
+  if (!eventSupportEnabled() || secret.length < 32 || !safeEqual(request.headers.get("authorization") ?? "", "Bearer " + secret)) {
     return new Response(null, { status: 401 });
   }
   try {

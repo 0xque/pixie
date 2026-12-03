@@ -7,6 +7,7 @@ import { HANDOFF, preview } from "./runtime";
 import { fixtureMode, slackTransport } from "./slack";
 import { importSource } from "./sources";
 import { chatReady } from "./chat";
+import { previewFixtures } from "./config";
 
 function requireRole(actor: Actor, ...allowed: Role[]) {
   if (!allowed.includes(actor.role)) throw new Error("This action requires a different role");
@@ -138,6 +139,7 @@ export async function administer(actor: Actor, form: FormData) {
     const source = eventId(field("source"));
     const title = checked(field("title"), /^[^\x00-\x1f]{2,90}$/, "Enter a source title");
     const kind = checked(field("kind"), /^(?:url|text|faq)$/, "Choose URL, text, or FAQ");
+    if (kind === "url" && previewFixtures()) throw new Error("Use fictional text, Markdown, or FAQ in this preview");
     const file = form.get("file");
     if (file instanceof File && file.size > 96 * 1024) throw new Error("Sources must be at most 96 KiB");
     if (file instanceof File && file.size && !/\.(?:txt|md|markdown)$/i.test(file.name)) throw new Error("Upload Markdown or plain text");

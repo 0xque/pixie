@@ -1,9 +1,10 @@
 import { query } from "@/lib/event-support/db";
 import { sha } from "@/lib/event-support/crypto";
+import { eventSupportEnabled } from "@/lib/event-support/config";
 
 export async function GET(_req: Request, context: { params: Promise<{ team: string; event: string; revision: string }> }) {
   const { team, event, revision } = await context.params;
-  if (process.env.PIXIE_EVENT_ENABLED !== "1" || !/^T[A-Z0-9]{2,31}$/.test(team) ||
+  if (!eventSupportEnabled() || !/^T[A-Z0-9]{2,31}$/.test(team) ||
     !/^[a-z0-9][a-z0-9-]{0,49}$/.test(event) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision)) return new Response(null, { status: 404 });
   try {
     const { rows: [row] } = await query(

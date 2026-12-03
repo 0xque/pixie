@@ -94,13 +94,13 @@ export async function preview(team: string, event: string, question: string) {
 }
 
 type Job = { team: string; event: string; event_id: string; thread: string; question: string; slack_version: string; created_at: string; channel: string };
-async function claim(team: string | null) {
+async function claim(team: string | null, eventId: string | null) {
   const now = Date.now();
   return (await query<Job>(
     `WITH pending AS (SELECT team,event_id FROM event_jobs
-       WHERE state='queued' AND ($1::text IS NULL OR team=$1) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+       WHERE state='queued' AND ($1::text IS NULL OR team=$1) AND ($3::text IS NULL OR event_id=$3) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
      UPDATE event_jobs j SET state='processing',lease_until=$2 FROM pending
-     WHERE j.team=pending.team AND j.event_id=pending.event_id RETURNING j.*`, [team, now + LEASE],
+     WHERE j.team=pending.team AND j.event_id=pending.event_id RETURNING j.*`, [team, now + LEASE, eventId],
   )).rows[0];
 }
 
@@ -206,16 +206,17 @@ async function handle(job: Job) {
   }
 }
 
-export async function drain(team: string | null = null) {
+export async function drain(team: string | null = null, eventId: string | null = null) {
   const now = Date.now();
   // A crash after reserving a provider call or marking a send leads to human review.
   await query(
     `UPDATE event_jobs SET state=CASE WHEN state='sending' THEN 'uncertain' ELSE 'handoff' END,
         question=NULL,outcome='worker_interrupted'
-     WHERE state IN ('processing','sending') AND lease_until<$1 AND ($2::text IS NULL OR team=$2)`, [now, team],
+     WHERE state IN ('processing','sending') AND lease_until<$1 AND ($2::text IS NULL OR team=$2) AND ($3::text IS NULL OR event_id=$3)`,
+    [now, team, eventId],
   );
-  for (let i = 0; i < 2; i++) {
-    const job = await claim(team);
+  for (let i = 0; i < (eventId ? 1 : 2); i++) {
+    const job = await claim(team, eventId);
     if (!job) break;
     try {
       if (now - Number(job.created_at) > 900000) {

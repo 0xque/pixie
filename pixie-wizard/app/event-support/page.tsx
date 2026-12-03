@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { actor } from "@/lib/event-support/auth";
 import { query } from "@/lib/event-support/db";
 import { fixtureMode } from "@/lib/event-support/slack";
+import { eventSupportEnabled, previewFixtures } from "@/lib/event-support/config";
 import { chatReady } from "@/lib/event-support/chat";
 import { logout } from "./actions";
 import { ActionForm } from "./form";
@@ -31,7 +32,7 @@ const outcomes: Record<string, string> = {
 const outcomeLabel = (outcome: string) => outcomes[outcome] ?? outcome.replaceAll("_", " ");
 
 export default async function EventSupportPage() {
-  if (process.env.PIXIE_EVENT_ENABLED !== "1") notFound();
+  if (!eventSupportEnabled()) notFound();
   const fixture = fixtureMode();
   const operator = await actor();
   if (!operator) return <main className="event-support q-theme event-sign-in">
@@ -99,8 +100,12 @@ export default async function EventSupportPage() {
               <details><summary>Add source revision</summary>
                 <ActionForm action="source-add" label="Save draft source">
                   {hidden("event", event.event)}{field("source", "Source slug")}{field("title", "Source title")}
-                  <Select name="kind" label="Source type" options={[{ value: "text", label: "Text or Markdown" }, { value: "url", label: "Public HTTPS URL" }, { value: "faq", label: "Curated FAQ" }]} />
-                  <label className="event-field">Public source URL<input name="url" type="url" /></label>
+                <Select name="kind" label="Source type" options={[
+                  { value: "text", label: "Text or Markdown" },
+                  { value: "faq", label: "Curated FAQ" },
+                  ...(!previewFixtures() ? [{ value: "url", label: "Public HTTPS URL" }] : []),
+                ]} />
+                {!previewFixtures() && <label className="event-field">Public source URL<input name="url" type="url" /></label>}
                   <label className="event-field">Upload text or Markdown<input name="file" type="file" accept=".txt,.md,.markdown" /></label>
                   <label className="event-field">Source text<textarea name="content" rows={6} aria-describedby={"faq-" + event.event} /></label>
                   <p id={"faq-" + event.event}>For FAQ entries, use Q: and A: lines followed by a blank line.</p>
